@@ -2033,6 +2033,77 @@ OpExecutionMode %main StencilRefLessBackAMD
   EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
 }
 
+TEST_F(ValidateMode, FragmentShaderEarlyAndLateFragmentTestsEXTGood) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateMode,
+       FragmentShaderEarlyAndLateFragmentTestsEXTDepthReplacingGood) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+OpExecutionMode %main DepthReplacing
+OpExecutionMode %main DepthGreater
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateMode,
+       FragmentShaderEarlyAndLateFragmentTestsEXTDepthReplacingBad) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+OpExecutionMode %main DepthReplacing
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("must also specify one of DepthGreater, DepthLess or "
+                        "DepthUnchanged execution modes"));
+}
+
+TEST_F(ValidateMode, FragmentShaderEarlyAndLateFragmentTestsEXTVertexBad) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %main "main"
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr(
+          "Execution mode can only be used with the Fragment execution model"));
+}
+
 TEST_F(ValidateMode, FragmentShaderDemoteVertexBad) {
   const std::string spirv = R"(
 OpCapability Shader
