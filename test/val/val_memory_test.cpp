@@ -1353,6 +1353,35 @@ OpFunctionEnd
   EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_UNIVERSAL_1_3));
 }
 
+TEST_F(ValidateMemory, CopyMemoryTwoAccessWorkgroupToTaskPayload) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability MeshShadingEXT
+OpCapability VulkanMemoryModel
+OpExtension "SPV_EXT_mesh_shader"
+OpMemoryModel Logical Vulkan
+OpEntryPoint TaskEXT %main "main" %payload %workgroup_var
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%workgroup = OpConstant %uint 2
+%fn = OpTypeFunction %void
+%wg_ptr = OpTypePointer Workgroup %uint
+%tp_ptr = OpTypePointer TaskPayloadWorkgroupEXT %uint
+%workgroup_var = OpVariable %wg_ptr Workgroup
+%payload = OpVariable %tp_ptr TaskPayloadWorkgroupEXT
+%main = OpFunction %void None %fn
+%entry = OpLabel
+OpCopyMemory %payload %workgroup_var None MakePointerVisible|NonPrivatePointer %workgroup
+OpEmitMeshTasksEXT %workgroup %workgroup %workgroup %payload
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_3);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_3))
+      << getDiagnosticString();
+}
+
 TEST_F(ValidateMemory, VulkanMemoryModelCopyMemoryTwoAccessAvVisBadBinaryV13) {
   const std::string spirv = R"(
 OpCapability Shader
