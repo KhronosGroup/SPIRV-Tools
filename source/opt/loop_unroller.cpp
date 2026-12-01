@@ -1027,6 +1027,10 @@ bool LoopUnrollerUtilsImpl::PartiallyUnroll(Loop* loop, size_t factor) {
   AddBlocksToLoop(loop);
   AddBlocksToFunction(loop->GetMergeBlock());
   RemoveDeadInstructions();
+  // New blocks were added and the induction phis were rewired without
+  // updating the analyses, so the CFG and def-use are stale for the next loop.
+  context_->InvalidateAnalysesExceptFor(
+      IRContext::Analysis::kAnalysisLoopAnalysis);
   return true;
 }
 
