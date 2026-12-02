@@ -19,6 +19,7 @@
 #include <unordered_set>
 
 #include "source/operand.h"
+#include "source/opt/ir_builder.h"
 
 namespace spvtools {
 namespace opt {
@@ -203,9 +204,16 @@ bool ConvertToUntyped::ShouldConvert(const Instruction* inst) {
       return SupportedStorageClass(ptr->storage_class());
     }
     case spv::Op::OpCooperativeMatrixLoadKHR:
-    case spv::Op::OpCooperativeMatrixStoreKHR: {
+    case spv::Op::OpCooperativeMatrixStoreKHR:
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
+    case spv::Op::OpCooperativeVectorMatrixAccumulateEXT: {
       const auto* ptr =
           context()->get_def_use_mgr()->GetDef(inst->GetSingleWordInOperand(0));
+      const auto* ptr_type_inst =
+          context()->get_def_use_mgr()->GetDef(ptr->type_id());
+      if (ptr_type_inst->opcode() != spv::Op::OpTypePointer) {
+        return false;
+      }
       const auto* ptr_ty =
           context()->get_type_mgr()->GetType(ptr->type_id())->AsPointer();
       return SupportedStorageClass(ptr_ty->storage_class());
@@ -307,8 +315,15 @@ Instruction* ConvertToUntyped::ConvertPointerType(Instruction* inst) {
   auto sc = inst->GetSingleWordInOperand(0);
   auto decs = context()->get_decoration_mgr()->GetDecorationsFor(
       inst->result_id(), false);
+  auto forward = forward_pointer_declarations_.find(inst->result_id());
   // De-duplicate undecorated pointers.
   if (!decs.empty() || !base_ptrs_.count(sc)) {
+    if (forward != forward_pointer_declarations_.end()) {
+      inst->RemoveFromList();
+      InstructionList::iterator(forward->second)
+          .InsertBefore(std::unique_ptr<Instruction>(inst));
+      to_delete_.push_back(forward->second);
+    }
     // Rewrite inst in place. This maintains dominance ordering.
     inst->SetOpcode(spv::Op::OpTypeUntypedPointerKHR);
     inst->SetInOperands(
@@ -318,6 +333,9 @@ Instruction* ConvertToUntyped::ConvertPointerType(Instruction* inst) {
     }
   } else {
     replacement = base_ptrs_[sc];
+    if (forward != forward_pointer_declarations_.end()) {
+      to_delete_.push_back(forward->second);
+    }
   }
   return replacement;
 }
@@ -325,8 +343,7 @@ Instruction* ConvertToUntyped::ConvertPointerType(Instruction* inst) {
 void ConvertToUntyped::ConvertVariable(Instruction* inst) {
   auto ptr_ty =
       context()->get_type_mgr()->GetType(inst->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(inst->type_id());
   // Rewrite inst in place. This maintains dominance ordering.
   inst->SetOpcode(spv::Op::OpUntypedVariableKHR);
   inst->SetInOperands(std::initializer_list<Operand>{
@@ -355,10 +372,7 @@ void ConvertToUntyped::ConvertAccessChain(Instruction* inst) {
   }
   auto base =
       context()->get_def_use_mgr()->GetDef(inst->GetSingleWordInOperand(0));
-  auto ptr_ty =
-      context()->get_type_mgr()->GetType(base->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(base->type_id());
   // Add the base type, but then reuse all the other operands.
   std::vector<Operand> operands;
   operands.reserve(inst->NumInOperands() + 1);
@@ -373,10 +387,7 @@ void ConvertToUntyped::ConvertAccessChain(Instruction* inst) {
 void ConvertToUntyped::ConvertArrayLength(Instruction* inst) {
   auto structure =
       context()->get_def_use_mgr()->GetDef(inst->GetSingleWordInOperand(0));
-  auto ptr_ty =
-      context()->get_type_mgr()->GetType(structure->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(structure->type_id());
   // Add the structure type, but then reuse all the other operands.
   std::vector<Operand> operands;
   operands.reserve(inst->NumInOperands() + 1);
@@ -631,9 +642,11 @@ void ConvertToUntyped::ConvertCopyMemory(Instruction* inst) {
       MakeUnique<Instruction>(context(), spv::Op::OpStore, 0, 0, st_operands));
 }
 
-void ConvertToUntyped::UpdateCooperativeMatrixLoadStore(Instruction* inst) {
-  uint32_t stride_idx =
-      inst->opcode() == spv::Op::OpCooperativeMatrixLoadKHR ? 2 : 3;
+void ConvertToUntyped::UpdateCooperativeMatrixStride(Instruction* inst) {
+  uint32_t stride_idx = 3;
+  if (inst->opcode() == spv::Op::OpCooperativeMatrixLoadKHR) {
+    stride_idx = 2;
+  }
   // With typed pointers the stride is counted in elements, but with untyped
   // pointers the stride is interpreted in bytes. So if there is no stride
   // specified, nothing needs done.
@@ -652,11 +665,12 @@ void ConvertToUntyped::UpdateCooperativeMatrixLoadStore(Instruction* inst) {
   // don't worry about 3-element vectors).
   auto type = ptr_ty->pointee_type();
   uint32_t size = 1;
+  uint32_t component_count_id = 0;
   if (auto vec_ty = type->AsVector()) {
     size *= vec_ty->element_count();
     type = vec_ty->element_type();
   } else if (auto long_vec_ty = type->AsCooperativeVectorNV()) {
-    size *= long_vec_ty->components();
+    component_count_id = long_vec_ty->components();
     type = long_vec_ty->component_type();
   }
 
@@ -666,15 +680,26 @@ void ConvertToUntyped::UpdateCooperativeMatrixLoadStore(Instruction* inst) {
     size *= float_type->width() / 8;
   }
 
-  auto mul = inst->InsertBefore(MakeUnique<Instruction>(
-      context(), spv::Op::OpIMul, context()->get_type_mgr()->GetUIntTypeId(),
-      NextId(),
-      std::initializer_list<Operand>{
-          {SPV_OPERAND_TYPE_ID, {inst->GetSingleWordInOperand(stride_idx)}},
-          {SPV_OPERAND_TYPE_ID,
-           {context()->get_constant_mgr()->GetUIntConstId(size)}}}));
+  const uint32_t stride_id = inst->GetSingleWordInOperand(stride_idx);
+  const uint32_t stride_type_id =
+      context()->get_def_use_mgr()->GetDef(stride_id)->type_id();
+  // OpIMul accepts mixed signedness. Keep the original stride type for the
+  // result and reuse an unsigned size constant.
+  uint32_t size_id = context()->get_constant_mgr()->GetUIntConstId(size);
+  if (!size_id) return;
 
-  inst->SetInOperand(stride_idx, {mul->result_id()});
+  InstructionBuilder builder(context(), inst);
+  if (component_count_id != 0) {
+    const auto* vector_size = builder.AddBinaryOp(
+        stride_type_id, spv::Op::OpIMul, component_count_id, size_id);
+    if (!vector_size) return;
+    size_id = vector_size->result_id();
+  }
+
+  const auto* byte_stride =
+      builder.AddBinaryOp(stride_type_id, spv::Op::OpIMul, stride_id, size_id);
+  if (!byte_stride) return;
+  inst->SetInOperand(stride_idx, {byte_stride->result_id()});
 }
 
 void ConvertToUntyped::Convert(Instruction* inst) {
@@ -705,7 +730,9 @@ void ConvertToUntyped::Convert(Instruction* inst) {
       break;
     case spv::Op::OpCooperativeMatrixLoadKHR:
     case spv::Op::OpCooperativeMatrixStoreKHR:
-      UpdateCooperativeMatrixLoadStore(inst);
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
+    case spv::Op::OpCooperativeVectorMatrixAccumulateEXT:
+      UpdateCooperativeMatrixStride(inst);
       break;
     default:
       assert(false && "unhandled opcode");
@@ -741,6 +768,9 @@ bool ConvertToUntyped::ConvertPointers() {
   // Convert instructions that change opcode with untyped pointers.
   std::vector<Instruction*> to_convert;
   get_module()->ForEachInst([this, &to_convert](Instruction* inst) {
+    if (inst->opcode() == spv::Op::OpTypeForwardPointer) {
+      forward_pointer_declarations_[inst->GetSingleWordInOperand(0)] = inst;
+    }
     if (ShouldConvert(inst)) {
       to_convert.push_back(inst);
     }
@@ -748,6 +778,15 @@ bool ConvertToUntyped::ConvertPointers() {
 
   if (to_convert.empty()) {
     return false;
+  }
+
+  // TypeManager canonicalizes structurally identical types, but untyped
+  // instructions must preserve the exact pointee type used by each original
+  // typed pointer. Save those ids before pointer types mutate.
+  for (auto* inst : to_convert) {
+    if (inst->opcode() == spv::Op::OpTypePointer)
+      pointer_data_type_ids_[inst->result_id()] =
+          inst->GetSingleWordInOperand(1);
   }
 
   for (auto* inst : to_convert) {

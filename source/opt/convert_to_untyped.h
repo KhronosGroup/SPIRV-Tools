@@ -77,8 +77,8 @@ class ConvertToUntyped : public Pass {
   // Otherwise, converts the copy to a load and store.
   void ConvertCopyMemory(Instruction* inst);
 
-  // Updates cooperative matrix load/store strides to be in bytes.
-  void UpdateCooperativeMatrixLoadStore(Instruction* inst);
+  // Updates cooperative matrix instruction strides to be in bytes.
+  void UpdateCooperativeMatrixStride(Instruction* inst);
 
   uint32_t NextId();
 
@@ -97,6 +97,12 @@ class ConvertToUntyped : public Pass {
   std::unordered_map<uint32_t, Instruction*> base_ptrs_{};
   // Tracks result id to its replacement result id
   std::unordered_map<uint32_t, uint32_t> remapped_ids_{};
+  // Tracks each pointer's exact pointee type before pointer types are
+  // converted and de-duplicated.
+  std::unordered_map<uint32_t, uint32_t> pointer_data_type_ids_{};
+  // Tracks forward declarations so retained converted pointer types can move
+  // to the declaration site.
+  std::unordered_map<uint32_t, Instruction*> forward_pointer_declarations_{};
   // Converted instructions that need deleted.
   std::vector<Instruction*> to_delete_{};
 

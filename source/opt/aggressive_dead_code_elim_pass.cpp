@@ -536,6 +536,7 @@ uint32_t AggressiveDCEPass::GetLoadedVariableFromNonFunctionCalls(
     case spv::Op::OpCooperativeMatrixLoadNV:
     case spv::Op::OpCooperativeMatrixLoadKHR:
     case spv::Op::OpCooperativeMatrixLoadTensorNV:
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
       return GetVariableId(
           inst->GetSingleWordInOperand(kCooperativeMatrixLoadSourceAddrInIdx));
     default:

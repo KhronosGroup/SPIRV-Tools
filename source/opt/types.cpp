@@ -133,6 +133,7 @@ std::unique_ptr<Type> Type::Clone() const {
     DeclareKindCase(CooperativeMatrixNV);
     DeclareKindCase(CooperativeMatrixKHR);
     DeclareKindCase(CooperativeVectorNV);
+    DeclareKindCase(CooperativeVectorMatrixEXT);
     DeclareKindCase(RayQueryKHR);
     DeclareKindCase(HitObjectNV);
     DeclareKindCase(HitObjectEXT);
@@ -187,6 +188,7 @@ bool Type::operator==(const Type& other) const {
     DeclareKindCase(CooperativeMatrixNV);
     DeclareKindCase(CooperativeMatrixKHR);
     DeclareKindCase(CooperativeVectorNV);
+    DeclareKindCase(CooperativeVectorMatrixEXT);
     DeclareKindCase(RayQueryKHR);
     DeclareKindCase(HitObjectNV);
     DeclareKindCase(HitObjectEXT);
@@ -251,6 +253,7 @@ size_t Type::ComputeHashValue(size_t hash, SeenTypes* seen) const {
     DeclareKindCase(CooperativeMatrixNV);
     DeclareKindCase(CooperativeMatrixKHR);
     DeclareKindCase(CooperativeVectorNV);
+    DeclareKindCase(CooperativeVectorMatrixEXT);
     DeclareKindCase(RayQueryKHR);
     DeclareKindCase(HitObjectNV);
     DeclareKindCase(HitObjectEXT);
@@ -1001,6 +1004,39 @@ bool CooperativeVectorNV::IsSameImpl(const Type* that,
   if (!mt) return false;
   return component_type_->IsSameImpl(mt->component_type_, seen) &&
          components_ == mt->components_ && HasSameDecorations(that);
+}
+
+CooperativeVectorMatrixEXT::CooperativeVectorMatrixEXT(
+    uint32_t component_type_id, uint32_t rows, uint32_t columns, uint32_t use)
+    : Type(kCooperativeVectorMatrixEXT),
+      component_type_id_(component_type_id),
+      rows_id_(rows),
+      columns_id_(columns),
+      use_id_(use) {
+  assert(component_type_id != 0);
+  assert(rows != 0);
+  assert(columns != 0);
+  assert(use != 0);
+}
+
+std::string CooperativeVectorMatrixEXT::str() const {
+  std::ostringstream oss;
+  oss << "<" << component_type_id_ << ", " << rows_id_ << ", " << columns_id_
+      << ", " << use_id_ << ">";
+  return oss.str();
+}
+
+size_t CooperativeVectorMatrixEXT::ComputeExtraStateHash(size_t hash,
+                                                         SeenTypes*) const {
+  return hash_combine(hash, component_type_id_, rows_id_, columns_id_, use_id_);
+}
+
+bool CooperativeVectorMatrixEXT::IsSameImpl(const Type* that,
+                                            IsSameCache*) const {
+  const auto* matrix = that->AsCooperativeVectorMatrixEXT();
+  return matrix && component_type_id_ == matrix->component_type_id_ &&
+         rows_id_ == matrix->rows_id_ && columns_id_ == matrix->columns_id_ &&
+         use_id_ == matrix->use_id_ && HasSameDecorations(that);
 }
 
 TensorARM::TensorARM(const Type* elty, const uint32_t rank,
