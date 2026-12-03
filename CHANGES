@@ -1,5 +1,8 @@
 Revision history for SPIRV-Tools
 
+v2026.6-dev 2026-11-23
+  - Start v2026.6-dev
+
 v2026.5 2026-11-23
   - General
     - Add BSD-3-Clause to LICENSE (#6988)
