@@ -4035,6 +4035,64 @@ TEST_F(PassClassTest, DoNotDuplicateDecorationsOnLoopCarriedValue) {
   SinglePassRunAndMatch<LoopUnroller>(text, true);
 }
 
+// Partially unrolling a loop by a factor that divides its trip count must
+// leave the CFG analysis valid for the next loop in the function.
+TEST_F(PassClassTest, PartiallyUnrollConsecutiveLoopsDividingFactor) {
+  const std::string text = R"(
+; CHECK: OpLoopMerge [[m1:%\w+]] {{%\w+}} DontUnroll
+; CHECK: OpIAdd %int
+; CHECK: OpIAdd %int
+; CHECK: [[m1]] = OpLabel
+; CHECK: OpLoopMerge [[m2:%\w+]] {{%\w+}} DontUnroll
+; CHECK: OpIAdd %int
+; CHECK: OpIAdd %int
+; CHECK: [[m2]] = OpLabel
+; CHECK-NEXT: OpReturn
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+     %int_10 = OpConstant %int 10
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+               OpBranch %h1
+         %h1 = OpLabel
+         %i1 = OpPhi %int %int_0 %entry %n1 %l1
+               OpLoopMerge %m1 %l1 Unroll
+               OpBranch %t1
+         %t1 = OpLabel
+         %c1 = OpSLessThan %bool %i1 %int_10
+               OpBranchConditional %c1 %l1 %m1
+         %l1 = OpLabel
+         %n1 = OpIAdd %int %i1 %int_1
+               OpBranch %h1
+         %m1 = OpLabel
+               OpBranch %h2
+         %h2 = OpLabel
+         %i2 = OpPhi %int %int_0 %m1 %n2 %l2
+               OpLoopMerge %m2 %l2 Unroll
+               OpBranch %t2
+         %t2 = OpLabel
+         %c2 = OpSLessThan %bool %i2 %int_10
+               OpBranchConditional %c2 %l2 %m2
+         %l2 = OpLabel
+         %n2 = OpIAdd %int %i2 %int_1
+               OpBranch %h2
+         %m2 = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  auto result = SinglePassRunAndMatch<LoopUnroller>(text, true, false, 2);
+  EXPECT_EQ(Pass::Status::SuccessWithChange, std::get<1>(result));
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
