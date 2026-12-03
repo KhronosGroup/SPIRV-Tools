@@ -325,8 +325,7 @@ Instruction* ConvertToUntyped::ConvertPointerType(Instruction* inst) {
 void ConvertToUntyped::ConvertVariable(Instruction* inst) {
   auto ptr_ty =
       context()->get_type_mgr()->GetType(inst->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(inst->type_id());
   // Rewrite inst in place. This maintains dominance ordering.
   inst->SetOpcode(spv::Op::OpUntypedVariableKHR);
   inst->SetInOperands(std::initializer_list<Operand>{
@@ -355,10 +354,7 @@ void ConvertToUntyped::ConvertAccessChain(Instruction* inst) {
   }
   auto base =
       context()->get_def_use_mgr()->GetDef(inst->GetSingleWordInOperand(0));
-  auto ptr_ty =
-      context()->get_type_mgr()->GetType(base->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(base->type_id());
   // Add the base type, but then reuse all the other operands.
   std::vector<Operand> operands;
   operands.reserve(inst->NumInOperands() + 1);
@@ -373,10 +369,7 @@ void ConvertToUntyped::ConvertAccessChain(Instruction* inst) {
 void ConvertToUntyped::ConvertArrayLength(Instruction* inst) {
   auto structure =
       context()->get_def_use_mgr()->GetDef(inst->GetSingleWordInOperand(0));
-  auto ptr_ty =
-      context()->get_type_mgr()->GetType(structure->type_id())->AsPointer();
-  auto data =
-      context()->get_type_mgr()->GetTypeInstruction(ptr_ty->pointee_type());
+  auto data = pointer_data_type_ids_.at(structure->type_id());
   // Add the structure type, but then reuse all the other operands.
   std::vector<Operand> operands;
   operands.reserve(inst->NumInOperands() + 1);
@@ -748,6 +741,15 @@ bool ConvertToUntyped::ConvertPointers() {
 
   if (to_convert.empty()) {
     return false;
+  }
+
+  // TypeManager canonicalizes structurally identical types, but untyped
+  // instructions must preserve the exact pointee type used by each original
+  // typed pointer. Save those ids before pointer types mutate.
+  for (auto* inst : to_convert) {
+    if (inst->opcode() == spv::Op::OpTypePointer)
+      pointer_data_type_ids_[inst->result_id()] =
+          inst->GetSingleWordInOperand(1);
   }
 
   for (auto* inst : to_convert) {

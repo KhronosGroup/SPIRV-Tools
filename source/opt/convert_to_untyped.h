@@ -97,6 +97,9 @@ class ConvertToUntyped : public Pass {
   std::unordered_map<uint32_t, Instruction*> base_ptrs_{};
   // Tracks result id to its replacement result id
   std::unordered_map<uint32_t, uint32_t> remapped_ids_{};
+  // Tracks each pointer's exact pointee type before pointer types are
+  // converted and de-duplicated.
+  std::unordered_map<uint32_t, uint32_t> pointer_data_type_ids_{};
   // Converted instructions that need deleted.
   std::vector<Instruction*> to_delete_{};
 
