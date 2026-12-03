@@ -178,6 +178,10 @@ spv_result_t ValidateSelect(ValidationState_t& _, const Instruction* inst,
       break;
     }
 
+    case spv::Op::OpTypeCooperativeVectorMatrixEXT: {
+      break;
+    }
+
     // Not RuntimeArray because of other rules.
     case spv::Op::OpTypeArray:
     case spv::Op::OpTypeMatrix:
@@ -195,6 +199,13 @@ spv_result_t ValidateSelect(ValidationState_t& _, const Instruction* inst,
   const uint32_t condition_type = _.GetOperandTypeId(inst, operand_index);
   const uint32_t left_type = _.GetOperandTypeId(inst, operand_index + 1);
   const uint32_t right_type = _.GetOperandTypeId(inst, operand_index + 2);
+
+  if (type_opcode == spv::Op::OpTypeCooperativeVectorMatrixEXT &&
+      !_.IsBoolScalarType(condition_type)) {
+    return _.diag(SPV_ERROR_INVALID_DATA, inst)
+           << "Expected bool scalar type as condition: "
+           << spvOpcodeString(opcode);
+  }
 
   if (!condition_type || (!_.IsBoolScalarType(condition_type) &&
                           !_.IsBoolVectorType(condition_type)))
