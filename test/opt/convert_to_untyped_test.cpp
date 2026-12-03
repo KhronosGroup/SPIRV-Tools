@@ -62,6 +62,94 @@ OpFunctionEnd
   SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
 }
 
+TEST_F(ConvertToUntypedTest, RemoveForwardPointerDeclaration) {
+  const std::string text = R"(
+; CHECK-NOT: OpTypeForwardPointer
+; CHECK: [[ptr:%\w+]] = OpTypeUntypedPointerKHR PhysicalStorageBuffer
+; CHECK-NEXT: %block = OpTypeStruct [[ptr]]
+OpCapability Shader
+OpCapability PhysicalStorageBufferAddresses
+OpCapability UntypedPointersKHR
+OpExtension "SPV_KHR_physical_storage_buffer"
+OpExtension "SPV_KHR_untyped_pointers"
+OpMemoryModel PhysicalStorageBuffer64 GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %block "block"
+OpName %ptr "ptr"
+%void = OpTypeVoid
+%void_fn = OpTypeFunction %void
+%base = OpTypeUntypedPointerKHR PhysicalStorageBuffer
+OpTypeForwardPointer %ptr PhysicalStorageBuffer
+%block = OpTypeStruct %ptr
+%ptr = OpTypePointer PhysicalStorageBuffer %block
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
+}
+
+TEST_F(ConvertToUntypedTest, MovePointerToForwardDeclaration) {
+  const std::string text = R"(
+; CHECK-NOT: OpTypeForwardPointer
+; CHECK: %ptr = OpTypeUntypedPointerKHR PhysicalStorageBuffer
+; CHECK-NEXT: %block = OpTypeStruct %ptr
+OpCapability Shader
+OpCapability PhysicalStorageBufferAddresses
+OpExtension "SPV_KHR_physical_storage_buffer"
+OpMemoryModel PhysicalStorageBuffer64 GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %block "block"
+OpName %ptr "ptr"
+%void = OpTypeVoid
+%void_fn = OpTypeFunction %void
+OpTypeForwardPointer %ptr PhysicalStorageBuffer
+%block = OpTypeStruct %ptr
+%ptr = OpTypePointer PhysicalStorageBuffer %block
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
+}
+
+TEST_F(ConvertToUntypedTest, MoveReplacementBeforeForwardDeclaration) {
+  const std::string text = R"(
+; CHECK-NOT: OpTypeForwardPointer
+; CHECK: [[ptr:%\w+]] = OpTypeUntypedPointerKHR PhysicalStorageBuffer
+; CHECK-NEXT: %block = OpTypeStruct [[ptr]]
+OpCapability Shader
+OpCapability PhysicalStorageBufferAddresses
+OpExtension "SPV_KHR_physical_storage_buffer"
+OpMemoryModel PhysicalStorageBuffer64 GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %block "block"
+OpDecorate %block Block
+OpMemberDecorate %block 0 Offset 0
+%void = OpTypeVoid
+%func = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+OpTypeForwardPointer %ptr1 PhysicalStorageBuffer
+%block = OpTypeStruct %ptr1
+%ptr2 = OpTypePointer PhysicalStorageBuffer %uint
+%ptr1 = OpTypePointer PhysicalStorageBuffer %block
+%main = OpFunction %void None %func
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_VULKAN_1_3);
+  SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
+}
+
 TEST_F(ConvertToUntypedTest, SupportedStorageClasses_NoWorkgroup) {
   const std::string text = R"(
 ; CHECK-DAG: OpTypeUntypedPointerKHR StorageBuffer
