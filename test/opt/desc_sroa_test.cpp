@@ -1185,6 +1185,89 @@ TEST_F(DescriptorScalarReplacementTest, ExpandStructButNotArray) {
       text, false, /* flatten_composites=*/true, /* flatten_arrays=*/false);
 }
 
+TEST_F(DescriptorScalarReplacementTest, ExpandStructWithDebugGlobalVariable) {
+  // The DebugGlobalVariable for |g| must not block the replacement. Once |g|
+  // is removed, its Variable operand becomes DebugInfoNone.
+  //
+  // struct S { Texture2D<float4> t; SamplerState s; };
+  // S g;
+  // float4 main(float4 p : SV_POSITION) : SV_Target {
+  //   return g.t.Sample(g.s, p.xy);
+  // }
+  const std::string text = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %gl_FragCoord %out_var_SV_Target
+               OpExecutionMode %main OriginUpperLeft
+          %5 = OpString "min.hlsl"
+         %68 = OpString "g"
+               OpName %g "g"
+               OpMemberName %S 0 "t"
+               OpMemberName %S 1 "s"
+               OpDecorate %gl_FragCoord BuiltIn FragCoord
+               OpDecorate %out_var_SV_Target Location 0
+               OpDecorate %g DescriptorSet 0
+               OpDecorate %g Binding 0
+; CHECK-DAG:   OpDecorate %g_t Binding 0
+; CHECK-DAG:   OpDecorate %g_s Binding 1
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+       %uint = OpTypeInt 32 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+     %uint_5 = OpConstant %uint 5
+     %uint_8 = OpConstant %uint 8
+      %float = OpTypeFloat 32
+    %v2float = OpTypeVector %float 2
+    %v4float = OpTypeVector %float 4
+%type_2d_image = OpTypeImage %float 2D 2 0 0 1 Unknown
+%type_sampler = OpTypeSampler
+%type_sampled_image = OpTypeSampledImage %type_2d_image
+          %S = OpTypeStruct %type_2d_image %type_sampler
+%_ptr_UniformConstant_S = OpTypePointer UniformConstant %S
+%_ptr_UniformConstant_type_2d_image = OpTypePointer UniformConstant %type_2d_image
+%_ptr_UniformConstant_type_sampler = OpTypePointer UniformConstant %type_sampler
+%_ptr_Input_v4float = OpTypePointer Input %v4float
+%_ptr_Output_v4float = OpTypePointer Output %v4float
+       %void = OpTypeVoid
+         %71 = OpTypeFunction %void
+; CHECK-NOT:   %g = OpVariable
+; CHECK-DAG:   %g_t = OpVariable {{%\w+}} UniformConstant
+; CHECK-DAG:   %g_s = OpVariable {{%\w+}} UniformConstant
+          %g = OpVariable %_ptr_UniformConstant_S UniformConstant
+%gl_FragCoord = OpVariable %_ptr_Input_v4float Input
+%out_var_SV_Target = OpVariable %_ptr_Output_v4float Output
+         %28 = OpExtInst %void %1 DebugSource %5
+         %29 = OpExtInst %void %1 DebugCompilationUnit %uint_1 %uint_5 %28 %uint_5
+; CHECK:       [[none:%\w+]] = OpExtInst %void %1 DebugInfoNone
+         %47 = OpExtInst %void %1 DebugInfoNone
+; CHECK:       DebugGlobalVariable {{%\w+}} [[none]] {{.*}} [[none]] %uint_8
+         %69 = OpExtInst %void %1 DebugGlobalVariable %68 %47 %28 %uint_2 %uint_3 %29 %68 %g %uint_8
+       %main = OpFunction %void None %71
+         %72 = OpLabel
+         %96 = OpAccessChain %_ptr_UniformConstant_type_2d_image %g %int_0
+         %97 = OpLoad %type_2d_image %96
+; CHECK:       OpLoad {{%\w+}} %g_t
+        %102 = OpAccessChain %_ptr_UniformConstant_type_sampler %g %int_1
+        %103 = OpLoad %type_sampler %102
+; CHECK:       OpLoad {{%\w+}} %g_s
+        %106 = OpLoad %v4float %gl_FragCoord
+        %110 = OpVectorShuffle %v2float %106 %106 0 1
+        %114 = OpSampledImage %type_sampled_image %97 %103
+        %115 = OpImageSampleImplicitLod %v4float %114 %110 None
+               OpStore %out_var_SV_Target %115
+               OpReturn
+               OpFunctionEnd
+  )";
+
+  SinglePassRunAndMatch<DescriptorScalarReplacement>(
+      text, false, /* flatten_composites=*/true, /* flatten_arrays=*/true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
