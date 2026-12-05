@@ -73,7 +73,7 @@ vars = {
 
   'abseil_revision': '04b7174986ac8f391dd260cd3c9232ed1aabbba5',
   'effcee_revision': '05be15d8a2b985a3ffee004a5e1fcea8a0528d0a',
-  'googletest_revision': 'be8e93c4af1a74234d7d3e3bc2ff0bfa99443bd5',
+  'googletest_revision': 'd8a8cd5ba501883131dfe41e39ee33759371b6e0',
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
   're2_revision': '2da0056814cf180480a19f5cf811e7e1c054bf6d',
