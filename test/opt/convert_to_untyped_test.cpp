@@ -382,6 +382,55 @@ OpFunctionEnd
   SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
 }
 
+TEST_F(ConvertToUntypedTest, PreserveExactPointeeTypes) {
+  const std::string text = R"(
+; CHECK: %var0 = OpUntypedVariableKHR %{{\w+}} StorageBuffer %block0
+; CHECK: %var1 = OpUntypedVariableKHR %{{\w+}} StorageBuffer %block1
+; CHECK: %access0 = OpUntypedAccessChainKHR %{{\w+}} %block0 %var0
+; CHECK: %access1 = OpUntypedAccessChainKHR %{{\w+}} %block1 %var1
+; CHECK: %length = OpUntypedArrayLengthKHR %uint %block1 %var1 0
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %block0 "block0"
+OpName %block1 "block1"
+OpName %var0 "var0"
+OpName %var1 "var1"
+OpName %access0 "access0"
+OpName %access1 "access1"
+OpName %length "length"
+OpDecorate %array0 ArrayStride 4
+OpDecorate %array1 ArrayStride 4
+OpDecorate %block0 Block
+OpDecorate %block1 Block
+OpMemberDecorate %block0 0 Offset 0
+OpMemberDecorate %block1 0 Offset 0
+%void = OpTypeVoid
+%void_fn = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%uint_0 = OpConstant %uint 0
+%array0 = OpTypeRuntimeArray %uint
+%array1 = OpTypeRuntimeArray %uint
+%block0 = OpTypeStruct %array0
+%block1 = OpTypeStruct %array1
+%ptr0 = OpTypePointer StorageBuffer %block0
+%ptr1 = OpTypePointer StorageBuffer %block1
+%ptr_uint = OpTypePointer StorageBuffer %uint
+%var0 = OpVariable %ptr0 StorageBuffer
+%var1 = OpVariable %ptr1 StorageBuffer
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+%access0 = OpAccessChain %ptr_uint %var0 %uint_0 %uint_0
+%access1 = OpAccessChain %ptr_uint %var1 %uint_0 %uint_0
+%length = OpArrayLength %uint %var1 0
+OpReturn
+OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<opt::ConvertToUntyped>(text, true);
+}
+
 TEST_F(ConvertToUntypedTest, ArrayLength) {
   const std::string text = R"(
 ; CHECK: [[uint:%\w+]] = OpTypeInt
