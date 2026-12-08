@@ -934,6 +934,14 @@ void IRContext::AddCombinatorsForCapability(uint32_t capability) {
          (uint32_t)spv::Op::OpImageSparseRead,
          (uint32_t)spv::Op::OpSizeOf});
   }
+  if (cap == spv::Capability::CooperativeVectorEXT ||
+      cap == spv::Capability::CooperativeVectorTrainingEXT) {
+    combinator_ops_[0].insert(
+        {(uint32_t)spv::Op::OpTypeCooperativeVectorMatrixEXT,
+         (uint32_t)spv::Op::OpCooperativeVectorMatrixMulEXT,
+         (uint32_t)spv::Op::OpCooperativeVectorMatrixMulAddEXT,
+         (uint32_t)spv::Op::OpCooperativeVectorOuterProductEXT});
+  }
 }
 
 void IRContext::AddCombinatorsForExtension(Instruction* extension) {

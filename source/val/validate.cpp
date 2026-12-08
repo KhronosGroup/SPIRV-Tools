@@ -411,6 +411,7 @@ spv_result_t ValidateBinaryUsingContextAndValidationState(
     if (auto error = MeshShadingPass(*vstate, &instruction)) return error;
     if (auto error = TensorLayoutPass(*vstate, &instruction)) return error;
     if (auto error = TensorPass(*vstate, &instruction)) return error;
+    if (auto error = CooperativeVectorPass(*vstate, &instruction)) return error;
     if (auto error = GraphPass(*vstate, &instruction)) return error;
     if (auto error = InvalidTypePass(*vstate, &instruction)) return error;
   }

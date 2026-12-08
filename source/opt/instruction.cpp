@@ -897,6 +897,9 @@ bool Instruction::IsOpcodeCodeMotionSafe() const {
     case spv::Op::OpCompositeExtract:
     case spv::Op::OpCompositeInsert:
     case spv::Op::OpCopyObject:
+    case spv::Op::OpCooperativeVectorMatrixMulEXT:
+    case spv::Op::OpCooperativeVectorMatrixMulAddEXT:
+    case spv::Op::OpCooperativeVectorOuterProductEXT:
     case spv::Op::OpTranspose:
     case spv::Op::OpConvertFToU:
     case spv::Op::OpConvertFToS:

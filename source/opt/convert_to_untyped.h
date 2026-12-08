@@ -77,8 +77,8 @@ class ConvertToUntyped : public Pass {
   // Otherwise, converts the copy to a load and store.
   void ConvertCopyMemory(Instruction* inst);
 
-  // Updates cooperative matrix load/store strides to be in bytes.
-  void UpdateCooperativeMatrixLoadStore(Instruction* inst);
+  // Updates cooperative matrix instruction strides to be in bytes.
+  void UpdateCooperativeMatrixStride(Instruction* inst);
 
   uint32_t NextId();
 

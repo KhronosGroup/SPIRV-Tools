@@ -464,6 +464,7 @@ void LocalAccessChainConvertPass::InitExtensions() {
       "SPV_KHR_compute_shader_derivatives",
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
+      "SPV_EXT_cooperative_vector",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_AMDX_shader_enqueue",
       "SPV_KHR_fragment_shading_rate",
