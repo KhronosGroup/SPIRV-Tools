@@ -69,6 +69,11 @@ bool DescriptorScalarReplacement::ReplaceCandidate(Instruction* var) {
           return true;
         }
 
+        // Killing |var| later points this at DebugInfoNone.
+        if (use->GetCommonDebugOpcode() == CommonDebugInfoDebugGlobalVariable) {
+          return true;
+        }
+
         switch (use->opcode()) {
           case spv::Op::OpAccessChain:
           case spv::Op::OpInBoundsAccessChain:
