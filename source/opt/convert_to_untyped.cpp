@@ -793,6 +793,31 @@ bool ConvertToUntyped::ConvertPointers() {
     }
   });
 
+  // A struct can refer to the pointer at its forward declaration. After
+  // conversion and deduplication, make sure its untyped replacement is
+  // defined by that point before removing the forward declaration.
+  std::unordered_set<uint32_t> defined_untyped_pointers;
+  for (auto& inst : context()->types_values()) {
+    if (inst.opcode() == spv::Op::OpTypeUntypedPointerKHR) {
+      defined_untyped_pointers.insert(inst.result_id());
+      continue;
+    }
+    if (inst.opcode() != spv::Op::OpTypeForwardPointer) {
+      continue;
+    }
+    const uint32_t pointer_id = inst.GetSingleWordInOperand(0);
+    auto* pointer = context()->get_def_use_mgr()->GetDef(pointer_id);
+    if (pointer->opcode() != spv::Op::OpTypeUntypedPointerKHR) {
+      continue;
+    }
+    if (defined_untyped_pointers.insert(pointer_id).second) {
+      pointer->RemoveFromList();
+      InstructionList::iterator(&inst).InsertBefore(
+          std::unique_ptr<Instruction>(pointer));
+    }
+    to_delete_.push_back(&inst);
+  }
+
   // Delete dead instructions
   for (auto* inst : to_delete_) {
     context()->KillInst(inst);
