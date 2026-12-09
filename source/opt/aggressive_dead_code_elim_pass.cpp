@@ -1166,6 +1166,8 @@ void AggressiveDCEPass::InitExtensions() {
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
       "SPV_EXT_cooperative_vector",
+      "SPV_EXT_long_vector",
+      "SPV_EXT_replicated_composites",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_KHR_fragment_shading_rate",
       "SPV_KHR_quad_control",
