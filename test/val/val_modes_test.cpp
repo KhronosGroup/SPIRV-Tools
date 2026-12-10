@@ -2289,6 +2289,33 @@ OpFunctionEnd
                         "non-specialization constant"));
 }
 
+TEST_F(ValidateMode, FPFastMathDefaultConstantWithoutLiteral) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability FloatControls2
+OpExtension "SPV_KHR_float_controls2"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpExecutionModeId %main FPFastMathDefault %float %constant
+%void = OpTypeVoid
+%int = OpTypeInt 32 0
+%constant = OpConstantTrue %int
+%float = OpTypeFloat 32
+%void_fn = OpTypeFunction %void
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv, SPV_ENV_UNIVERSAL_1_3);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_UNIVERSAL_1_3));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("The Fast Math Default operand must be a "
+                        "non-specialization constant"));
+}
+
 TEST_F(ValidateMode, FPFastMathDefaultInvalidMask) {
   const std::string spirv = R"(
 OpCapability Shader
