@@ -17,7 +17,6 @@
 #include <limits>
 #include <memory>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -211,7 +210,7 @@ class LoopUnrollerUtilsImpl {
   void AddBlocksToFunction(const BasicBlock* insert_point);
 
   // Moves the blocks of |loop| that are laid out after its merge block to just
-  // before the merge block, keeping the structured order. The header must
+  // before the merge block, keeping their relative order. The header must
   // already be laid out before the merge block, which can only fail when the
   // merge is unreachable.
   void MoveLoopBlocksBeforeMerge(Loop* loop);
@@ -904,27 +903,14 @@ bool LoopUnrollerUtilsImpl::DuplicateLoop(Loop* old_loop, Loop* new_loop) {
 }
 
 void LoopUnrollerUtilsImpl::MoveLoopBlocksBeforeMerge(Loop* loop) {
-  BasicBlock* merge_block = loop->GetMergeBlock();
-  std::unordered_set<uint32_t> after_merge;
-  bool seen_merge = false;
-  for (BasicBlock& block : function_) {
-    if (&block == merge_block) {
-      seen_merge = true;
-    } else if (seen_merge && loop->IsInsideLoop(&block)) {
-      after_merge.insert(block.id());
-    }
-  }
-  if (after_merge.empty()) return;
-
-  assert(after_merge.count(loop->GetHeaderBlock()->id()) == 0 &&
-         "Loop header is laid out after its merge block.");
-
-  std::vector<uint32_t> ids;
-  ids.reserve(after_merge.size());
-  for (BasicBlock* block : loop_blocks_inorder_) {
-    if (after_merge.count(block->id())) ids.push_back(block->id());
-  }
-  function_.MoveBasicBlocksBefore(ids, merge_block);
+  // The original layout already puts every block before the blocks it
+  // dominates, so keeping the moved blocks in that order is enough.
+  function_.MoveBasicBlocksBefore(
+      loop->GetMergeBlock(), [loop](const BasicBlock* bb) {
+        assert(bb != loop->GetHeaderBlock() &&
+               "Loop header is laid out after its merge block.");
+        return loop->IsInsideLoop(bb);
+      });
 }
 
 // Whenever the utility copies a block it stores it in a temporary buffer, this

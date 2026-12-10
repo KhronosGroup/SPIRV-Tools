@@ -384,11 +384,14 @@ TEST(FunctionTest, MoveBasicBlocksBefore) {
   ASSERT_TRUE(ctx);
   auto* func = spvtest::GetFunction(ctx->module(), 100);
   ASSERT_TRUE(func);
-  func->MoveBasicBlocksBefore({6, 4}, &*func->FindBlock(3));
+  // 2 is before the position and 3 is the position, so neither of them moves.
+  func->MoveBasicBlocksBefore(&*func->FindBlock(3), [](const BasicBlock* bb) {
+    return bb->id() != 1 && bb->id() != 5;
+  });
 
   std::vector<uint32_t> order;
   for (const BasicBlock& bb : *func) order.push_back(bb.id());
-  EXPECT_THAT(order, ElementsAre(1, 2, 6, 4, 3, 5));
+  EXPECT_THAT(order, ElementsAre(1, 2, 4, 6, 3, 5));
 }
 
 }  // namespace
