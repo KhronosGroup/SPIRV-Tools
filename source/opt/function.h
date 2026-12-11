@@ -72,6 +72,13 @@ class Function {
   // contained in this function.
   inline void MoveBasicBlockToAfter(uint32_t id, BasicBlock* ip);
 
+  // Moves every block laid out after |position| for which |pred| is true to
+  // just before |position|. The moved blocks and the blocks they pass over each
+  // keep their relative order. Blocks before |position| and |position| itself
+  // are not moved. |position| has to be in this function.
+  inline void MoveBasicBlocksBefore(
+      BasicBlock* position, const std::function<bool(const BasicBlock*)>& pred);
+
   // Delete all basic blocks that contain no instructions.
   inline void RemoveEmptyBlocks();
 
@@ -266,6 +273,20 @@ inline void Function::MoveBasicBlockToAfter(uint32_t id, BasicBlock* ip) {
          "Both blocks have to be in the same function.");
 
   InsertBasicBlockAfter(std::move(block_to_move), ip);
+}
+
+inline void Function::MoveBasicBlocksBefore(
+    BasicBlock* position, const std::function<bool(const BasicBlock*)>& pred) {
+  auto pos = std::find_if(blocks_.begin(), blocks_.end(),
+                          [position](const std::unique_ptr<BasicBlock>& bb) {
+                            return bb.get() == position;
+                          });
+  assert(pos != blocks_.end() && "|position| is not in this function.");
+  std::stable_partition(
+      pos, blocks_.end(),
+      [position, &pred](const std::unique_ptr<BasicBlock>& bb) {
+        return bb.get() != position && pred(bb.get());
+      });
 }
 
 inline void Function::RemoveEmptyBlocks() {
