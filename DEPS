@@ -76,7 +76,7 @@ vars = {
   'googletest_revision': 'd8a8cd5ba501883131dfe41e39ee33759371b6e0',
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
-  're2_revision': '2da0056814cf180480a19f5cf811e7e1c054bf6d',
+  're2_revision': 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
   'spirv_headers_revision': 'fb7d5ab23313c09950e95d55d88366a2ce6f40c6',
   'mimalloc_revision': 'a959ed113802407dfc01bc6a53a5a60fc6ec6f54',
 
