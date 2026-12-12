@@ -402,8 +402,8 @@ spv_result_t ValidateEntryPoint(ValidationState_t& _, const Instruction* inst) {
       const uint32_t operand_y = local_size_inst->GetOperandAs<uint32_t>(3);
       const uint32_t operand_z = local_size_inst->GetOperandAs<uint32_t>(4);
       if (mode == spv::ExecutionMode::LocalSize) {
-        const uint64_t product_size = operand_x * operand_y * operand_z;
-        if (product_size == 0) {
+        // Test the dimensions, not their product: the product can wrap to 0.
+        if (operand_x == 0 || operand_y == 0 || operand_z == 0) {
           return _.diag(SPV_ERROR_INVALID_DATA, local_size_inst)
                  << "Local Size execution mode must not have a product of zero "
                     "(X "
@@ -411,6 +411,8 @@ spv_result_t ValidateEntryPoint(ValidationState_t& _, const Instruction* inst) {
                  << operand_x << ", Y = " << operand_y << ", Z = " << operand_z
                  << ").";
         }
+        const uint64_t product_size =
+            static_cast<uint64_t>(operand_x) * operand_y * operand_z;
         if (has_mode(spv::ExecutionMode::DerivativeGroupQuadsKHR)) {
           if (operand_x % 2 != 0 || operand_y % 2 != 0) {
             return _.diag(SPV_ERROR_INVALID_DATA, local_size_inst)
@@ -446,7 +448,7 @@ spv_result_t ValidateEntryPoint(ValidationState_t& _, const Instruction* inst) {
         bool static_z = _.EvalConstantValUint64(operand_z, &z_size);
         if (static_x && static_y && static_z) {
           const uint64_t product_size = x_size * y_size * z_size;
-          if (product_size == 0) {
+          if (x_size == 0 || y_size == 0 || z_size == 0) {
             return _.diag(SPV_ERROR_INVALID_DATA, local_size_inst)
                    << "LocalSizeId execution mode must not have a product of "
                       "zero "
