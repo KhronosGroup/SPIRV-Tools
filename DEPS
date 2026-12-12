@@ -71,13 +71,13 @@ vars = {
 
   # Commits for SPIRV-Tools dependencies
 
-  'abseil_revision': '7a776b01713f53c96e0100da205e4b1d33a987a2',
+  'abseil_revision': 'eff33cfb3b55efb344cd6f82cbebde6335c0175c',
   'effcee_revision': '1ceeb9a96e248dd1cc457c88a5f4de5e03519ff8',
-  'googletest_revision': 'd8a8cd5ba501883131dfe41e39ee33759371b6e0',
+  'googletest_revision': 'fcf5529f043a9f445af921815a8013577a69ed75',
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
-  're2_revision': '2da0056814cf180480a19f5cf811e7e1c054bf6d',
-  'spirv_headers_revision': 'fb7d5ab23313c09950e95d55d88366a2ce6f40c6',
+  're2_revision': 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
+  'spirv_headers_revision': '7944ae8122329d77f6618b5984bd95335828eb1a',
   'mimalloc_revision': 'a959ed113802407dfc01bc6a53a5a60fc6ec6f54',
 
   # SPIRV-Tools standalone GN-only dependencies
