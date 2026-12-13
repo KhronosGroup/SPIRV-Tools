@@ -3999,7 +3999,7 @@ spv_result_t BuiltInsValidator::ValidateWorkgroupSizeAtDefinition(
       bool static_z = _.EvalConstantValUint64(inst.word(5), &z_size);
       if (static_x && static_y && static_z) {
         const uint64_t product_size = x_size * y_size * z_size;
-        if (product_size == 0) {
+        if (x_size == 0 || y_size == 0 || z_size == 0) {
           return _.diag(SPV_ERROR_INVALID_DATA, &inst)
                  << "WorkgroupSize decorations must not have a static "
                     "product of zero (X = "
