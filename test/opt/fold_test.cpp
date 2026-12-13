@@ -1780,7 +1780,23 @@ INSTANTIATE_TEST_SUITE_P(TestCase, UIntVectorInstructionFoldingTest,
           "%2 = OpBitReverse %v2uint %v2uint_1_null\n" +
           "OpReturn\n" +
           "OpFunctionEnd",
-      2, {0x80000000, 0})
+      2, {0x80000000, 0}),
+    // Test case 13: Fold bitwise or if any component is NullConstant
+    InstructionFoldingCase<std::vector<uint32_t>>(
+      Header() + "%main = OpFunction %void None %void_func\n" +
+          "%main_lab = OpLabel\n" +
+          "%2 = OpBitwiseOr %v2uint %v2uint_1_null %v2uint_0x3f800000_0xbf800000\n" +
+          "OpReturn\n" +
+          "OpFunctionEnd",
+      2, {0x3f800001, 0xbf800000}),
+    // Test case 14: Fold bitwise xor if any component is NullConstant
+    InstructionFoldingCase<std::vector<uint32_t>>(
+      Header() + "%main = OpFunction %void None %void_func\n" +
+          "%main_lab = OpLabel\n" +
+          "%2 = OpBitwiseXor %v2uint %v2uint_0x3f800000_0xbf800000 %v2uint_1_null\n" +
+          "OpReturn\n" +
+          "OpFunctionEnd",
+      2, {0x3f800001, 0xbf800000})
 ));
 // clang-format on
 

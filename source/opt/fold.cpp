@@ -493,15 +493,17 @@ std::vector<uint32_t> InstructionFolder::FoldVectors(
         // when the vector operand is a NullConstant because Constant creation
         // may need extra checks for the validity and that is not managed in
         // here.
+        const analysis::Constant* component =
+            vector_operand->GetComponents().at(d);
         if (const analysis::ScalarConstant* scalar_component =
-                vector_operand->GetComponents().at(d)->AsScalarConstant()) {
+                component->AsScalarConstant()) {
           const auto& scalar_words = scalar_component->words();
           assert(
               scalar_words.size() == 1 &&
               "Vector components with longer than 32-bit width are not allowed "
               "in FoldVectors()");
           operand_values_for_one_dimension.push_back(scalar_words.front());
-        } else if (operand->AsNullConstant()) {
+        } else if (component->AsNullConstant()) {
           operand_values_for_one_dimension.push_back(0u);
         } else {
           assert(false &&
