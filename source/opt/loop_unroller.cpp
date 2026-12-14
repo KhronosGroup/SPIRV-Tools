@@ -803,6 +803,14 @@ bool LoopUnrollerUtilsImpl::FoldConditionBlock(BasicBlock* condition_block,
   DebugScope scope = old_branch.GetDebugScope();
   const std::vector<Instruction> lines = old_branch.dbg_line_insts();
 
+  // The condition block can also be the header of a selection construct when
+  // it is not the loop header. An OpSelectionMerge must be followed by a
+  // conditional branch or a switch, so remove it with the branch.
+  Instruction* merge_inst = condition_block->GetMergeInst();
+  if (merge_inst && merge_inst->opcode() == spv::Op::OpSelectionMerge) {
+    context_->KillInst(merge_inst);
+  }
+
   context_->KillInst(&old_branch);
   // Add the new unconditional branch to the merge block.
   InstructionBuilder builder(
