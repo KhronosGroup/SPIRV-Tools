@@ -70,8 +70,13 @@ class ParsedInstruction {
  public:
   ParsedInstruction(const spv_parsed_instruction_t* instruction) {
     // Make a copy of the parsed instruction, including stable memory for its
-    // operands.
+    // words and operands.  Both arrays belong to the parser, which reuses them
+    // for every instruction, so neither can be referenced once it moves on.
     instruction_ = *instruction;
+    words_ = std::make_unique<uint32_t[]>(instruction->num_words);
+    memcpy(words_.get(), instruction->words,
+           instruction->num_words * sizeof(*instruction->words));
+    instruction_.words = words_.get();
     operands_ =
         std::make_unique<spv_parsed_operand_t[]>(instruction->num_operands);
     memcpy(operands_.get(), instruction->operands,
@@ -83,6 +88,7 @@ class ParsedInstruction {
 
  private:
   spv_parsed_instruction_t instruction_;
+  std::unique_ptr<uint32_t[]> words_;
   std::unique_ptr<spv_parsed_operand_t[]> operands_;
 };
 
