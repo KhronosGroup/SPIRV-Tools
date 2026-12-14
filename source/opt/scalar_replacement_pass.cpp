@@ -789,10 +789,14 @@ bool ScalarReplacementPass::CheckUses(const Instruction* inst,
                 context()->get_constant_mgr()->GetConstantFromInst(opInst);
             if (!constant) {
               ok = false;
-            } else if (constant->GetZeroExtendedValue() >= max_legal_index) {
-              ok = false;
             } else {
-              if (!CheckUsesRelaxed(user)) ok = false;
+              int64_t index_value = constant->GetSignExtendedValue();
+              if (index_value < 0 ||
+                  static_cast<uint64_t>(index_value) >= max_legal_index) {
+                ok = false;
+              } else if (!CheckUsesRelaxed(user)) {
+                ok = false;
+              }
             }
             stats->num_partial_accesses++;
           } else {

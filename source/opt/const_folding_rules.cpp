@@ -2310,11 +2310,6 @@ const analysis::Constant* FoldScalarUConvert(
   const analysis::Integer* integer_type = result_type->AsInteger();
   assert(integer_type && "The result type of an UConvert");
   uint64_t value = a->GetZeroExtendedValue();
-
-  // If the operand was an unsigned value with less than 32-bit, it would have
-  // been sign extended earlier, and we need to clear those bits.
-  auto* operand_type = a->type()->AsInteger();
-  value = utils::ClearHighBits(value, 64 - operand_type->width());
   return const_mgr->GenerateIntegerConstant(integer_type, value);
 }
 }  // namespace
