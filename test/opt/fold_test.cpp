@@ -4189,6 +4189,16 @@ INSTANTIATE_TEST_SUITE_P(GlslRoundEvenLdexpFoldingTest, FloatInstructionFoldingT
             "OpReturn\n" +
             "OpFunctionEnd",
         2, std::ldexp(0.5f, 128))
+,
+    // Test case 8: Ldexp 4.0 0xFE (8-bit, read as -2)
+    InstructionFoldingCase<float>(
+        Header() + "%ubyte_254 = OpConstant %ubyte 254\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_4 %ubyte_254\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 1.0f)
 ));
 // clang-format on
 
@@ -6133,6 +6143,16 @@ INSTANTIATE_TEST_SUITE_P(GlslLdexpNoFoldTest, GeneralInstructionFoldingTest,
             "%main = OpFunction %void None %void_func\n" +
             "%main_lab = OpLabel\n" +
             "%2 = OpExtInst %double %1 Ldexp %double_1 %int_n1023\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0)
+,
+    // Test case 4: Don't fold Ldexp with exp 0x80 (8-bit, read as -128)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%ubyte_128 = OpConstant %ubyte 128\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_0p5 %ubyte_128\n" +
             "OpReturn\n" +
             "OpFunctionEnd",
         2, 0)
