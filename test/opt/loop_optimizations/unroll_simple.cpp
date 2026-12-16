@@ -4035,6 +4035,123 @@ TEST_F(PassClassTest, DoNotDuplicateDecorationsOnLoopCarriedValue) {
   SinglePassRunAndMatch<LoopUnroller>(text, true);
 }
 
+// Partially unrolling a loop by a factor that divides its trip count must
+// leave the CFG analysis valid for the next loop in the function.
+TEST_F(PassClassTest, PartiallyUnrollConsecutiveLoopsDividingFactor) {
+  const std::string text = R"(
+; CHECK: OpLoopMerge [[m1:%\w+]] {{%\w+}} DontUnroll
+; CHECK: OpIAdd %int
+; CHECK: OpIAdd %int
+; CHECK: [[m1]] = OpLabel
+; CHECK: OpLoopMerge [[m2:%\w+]] {{%\w+}} DontUnroll
+; CHECK: OpIAdd %int
+; CHECK: OpIAdd %int
+; CHECK: [[m2]] = OpLabel
+; CHECK-NEXT: OpReturn
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+     %int_10 = OpConstant %int 10
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+               OpBranch %h1
+         %h1 = OpLabel
+         %i1 = OpPhi %int %int_0 %entry %n1 %l1
+               OpLoopMerge %m1 %l1 Unroll
+               OpBranch %t1
+         %t1 = OpLabel
+         %c1 = OpSLessThan %bool %i1 %int_10
+               OpBranchConditional %c1 %l1 %m1
+         %l1 = OpLabel
+         %n1 = OpIAdd %int %i1 %int_1
+               OpBranch %h1
+         %m1 = OpLabel
+               OpBranch %h2
+         %h2 = OpLabel
+         %i2 = OpPhi %int %int_0 %m1 %n2 %l2
+               OpLoopMerge %m2 %l2 Unroll
+               OpBranch %t2
+         %t2 = OpLabel
+         %c2 = OpSLessThan %bool %i2 %int_10
+               OpBranchConditional %c2 %l2 %m2
+         %l2 = OpLabel
+         %n2 = OpIAdd %int %i2 %int_1
+               OpBranch %h2
+         %m2 = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  auto result = SinglePassRunAndMatch<LoopUnroller>(text, true, false, 2);
+  EXPECT_EQ(Pass::Status::SuccessWithChange, std::get<1>(result));
+}
+
+// The continue target is laid out after the merge block, which is valid. The
+// unrolled copies are inserted in front of the merge block, so the continue
+// block has to be moved before them or they use an id that is defined later.
+constexpr char kContinueAfterMergeShader[] = R"(
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+       %void = OpTypeVoid
+    %fn_void = OpTypeFunction %void
+        %int = OpTypeInt 32 1
+       %bool = OpTypeBool
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_9 = OpConstant %int 9
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %int %int_0 %entry %next %continue
+       %cond = OpSLessThan %bool %i %int_9
+               OpLoopMerge %merge %continue Unroll
+               OpBranchConditional %cond %continue %merge
+      %merge = OpLabel
+               OpReturn
+   %continue = OpLabel
+       %next = OpIAdd %int %i %int_1
+               OpBranch %header
+               OpFunctionEnd
+)";
+
+TEST_F(PassClassTest, FullyUnrollLoopWithContinueAfterMerge) {
+  const std::string checks = R"(
+; CHECK: OpFunction
+; CHECK-NOT: OpLoopMerge
+; CHECK: [[next:%\w+]] = OpIAdd %int %int_0 %int_1
+; CHECK: OpSLessThan %bool [[next]] %int_9
+; CHECK: OpReturn
+; CHECK-NEXT: OpFunctionEnd
+)";
+  SetTargetEnv(SPV_ENV_VULKAN_1_2);
+  SinglePassRunAndMatch<LoopUnroller>(checks + kContinueAfterMergeShader, true);
+}
+
+TEST_F(PassClassTest, PartiallyUnrollLoopWithContinueAfterMerge) {
+  const std::string checks = R"(
+; CHECK: OpLoopMerge [[merge:%\w+]] [[continue:%\w+]] DontUnroll
+; CHECK: [[next:%\w+]] = OpIAdd %int {{%\w+}} %int_1
+; CHECK: OpSLessThan %bool [[next]] %int_9
+; CHECK: [[continue]] = OpLabel
+; CHECK: [[merge]] = OpLabel
+; CHECK-NEXT: OpReturn
+; CHECK-NEXT: OpFunctionEnd
+)";
+  SetTargetEnv(SPV_ENV_VULKAN_1_2);
+  SinglePassRunAndMatch<PartialUnrollerTestPass<3>>(
+      checks + kContinueAfterMergeShader, true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools

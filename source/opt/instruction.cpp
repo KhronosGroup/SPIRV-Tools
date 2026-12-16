@@ -18,6 +18,7 @@
 
 #include "OpenCLDebugInfo100.h"
 #include "source/disassemble.h"
+#include "source/opt/debug_info_manager.h"
 #include "source/opt/fold.h"
 #include "source/opt/ir_context.h"
 #include "source/opt/reflect.h"
@@ -896,6 +897,9 @@ bool Instruction::IsOpcodeCodeMotionSafe() const {
     case spv::Op::OpCompositeExtract:
     case spv::Op::OpCompositeInsert:
     case spv::Op::OpCopyObject:
+    case spv::Op::OpCooperativeVectorMatrixMulEXT:
+    case spv::Op::OpCooperativeVectorMatrixMulAddEXT:
+    case spv::Op::OpCooperativeVectorOuterProductEXT:
     case spv::Op::OpTranspose:
     case spv::Op::OpConvertFToU:
     case spv::Op::OpConvertFToS:

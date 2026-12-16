@@ -16,7 +16,9 @@
 
 #include <optional>
 
+#include "source/opt/fold.h"
 #include "source/opt/ir_context.h"
+#include "source/util/hex_float.h"
 
 namespace spvtools {
 namespace opt {
@@ -2285,6 +2287,37 @@ UnaryScalarFoldingRule FoldUnaryIntegerOperation(uint64_t (*op)(uint64_t)) {
       };
 }
 
+// A scalar folding rule that folds GLSL.std.450 Ldexp: |x| * 2^|exp|, where
+// |x| is a float and |exp| is an integer.  Does not fold when the GLSL.std.450
+// result is undefined or may be flushed to zero: |exp| out of range, or a
+// finite |x| whose result does not fit the type.
+const analysis::Constant* FoldLdexp(const analysis::Type* result_type,
+                                    const analysis::Constant* x,
+                                    const analysis::Constant* exp,
+                                    analysis::ConstantManager* const_mgr) {
+  assert(result_type != nullptr && x != nullptr && exp != nullptr);
+  const analysis::Float* float_type = result_type->AsFloat();
+  assert(float_type != nullptr && float_type == x->type()->AsFloat());
+  assert(exp->type()->AsInteger() != nullptr);
+  int64_t e = exp->GetSignExtendedValue();
+  if (float_type->width() == 32) {
+    if (e < -126 || e > 128) return nullptr;
+    float fx = x->GetFloat();
+    float res = std::ldexp(fx, static_cast<int>(e));
+    if (std::isinf(res) && !std::isinf(fx)) return nullptr;
+    utils::FloatProxy<float> result(res);
+    return const_mgr->GetConstant(result_type, result.GetWords());
+  } else if (float_type->width() == 64) {
+    if (e < -1022 || e > 1024) return nullptr;
+    double fx = x->GetDouble();
+    double res = std::ldexp(fx, static_cast<int>(e));
+    if (std::isinf(res) && !std::isinf(fx)) return nullptr;
+    utils::FloatProxy<double> result(res);
+    return const_mgr->GetConstant(result_type, result.GetWords());
+  }
+  return nullptr;
+}
+
 // A scalar folding rule that folds OpSConvert.
 const analysis::Constant* FoldScalarSConvert(
     const analysis::Type* result_type, const analysis::Constant* a,
@@ -2308,11 +2341,6 @@ const analysis::Constant* FoldScalarUConvert(
   const analysis::Integer* integer_type = result_type->AsInteger();
   assert(integer_type && "The result type of an UConvert");
   uint64_t value = a->GetZeroExtendedValue();
-
-  // If the operand was an unsigned value with less than 32-bit, it would have
-  // been sign extended earlier, and we need to clear those bits.
-  auto* operand_type = a->type()->AsInteger();
-  value = utils::ClearHighBits(value, 64 - operand_type->width());
   return const_mgr->GenerateIntegerConstant(integer_type, value);
 }
 }  // namespace
@@ -2418,11 +2446,15 @@ void ConstantFoldingRules::AddFoldingRules() {
           [](uint64_t a, uint64_t b) { return (b != 0 ? a / b : 0); })));
   rules_[spv::Op::OpUDiv].push_back(FoldRedundantDiv());
 
+  // Dividing the minimum value by -1 overflows, which is undefined in SPIR-V
+  // but traps on some hosts, so -1 is handled without a division.
   rules_[spv::Op::OpSDiv].push_back(FoldBinaryOp(
       FoldBinaryIntegerOperation<Signed>([](uint64_t a, uint64_t b) {
-        return (b != 0 ? static_cast<uint64_t>(static_cast<int64_t>(a) /
-                                               static_cast<int64_t>(b))
-                       : 0);
+        if (b == 0) return static_cast<uint64_t>(0ull);
+        if (static_cast<int64_t>(b) == -1)
+          return static_cast<uint64_t>(0ull) - a;
+        return static_cast<uint64_t>(static_cast<int64_t>(a) /
+                                     static_cast<int64_t>(b));
       })));
   rules_[spv::Op::OpSDiv].push_back(FoldRedundantDiv());
 
@@ -2432,19 +2464,21 @@ void ConstantFoldingRules::AddFoldingRules() {
 
   rules_[spv::Op::OpSRem].push_back(FoldBinaryOp(
       FoldBinaryIntegerOperation<Signed>([](uint64_t a, uint64_t b) {
-        return (b != 0 ? static_cast<uint64_t>(static_cast<int64_t>(a) %
-                                               static_cast<int64_t>(b))
-                       : 0);
+        if (b == 0 || static_cast<int64_t>(b) == -1)
+          return static_cast<uint64_t>(0ull);
+        return static_cast<uint64_t>(static_cast<int64_t>(a) %
+                                     static_cast<int64_t>(b));
       })));
 
   rules_[spv::Op::OpSMod].push_back(FoldBinaryOp(
       FoldBinaryIntegerOperation<Signed>([](uint64_t a, uint64_t b) {
-        if (b == 0) return static_cast<uint64_t>(0ull);
+        if (b == 0 || static_cast<int64_t>(b) == -1)
+          return static_cast<uint64_t>(0ull);
 
         int64_t signed_a = static_cast<int64_t>(a);
         int64_t signed_b = static_cast<int64_t>(b);
         int64_t result = signed_a % signed_b;
-        if ((signed_b < 0) != (result < 0)) result += signed_b;
+        if (result != 0 && (signed_b < 0) != (result < 0)) result += signed_b;
         return static_cast<uint64_t>(result);
       })));
 
@@ -2607,6 +2641,50 @@ void ConstantFoldingRules::AddFoldingRules() {
         FoldFPTernaryOp(FoldTernaryFloatingPointOperation(
             [](double a, double b, double c) -> double {
               return std::fma(a, b, c);
+            })));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450RoundEven}].push_back(
+        FoldFPUnaryOp(FoldUnaryFloatingPointOperation([](double v) -> double {
+          // Ties go to the even neighbor; everything else rounds as Round.
+          if (std::fabs(v - std::trunc(v)) == 0.5) {
+            return 2.0 * std::round(v / 2.0);
+          }
+          return std::round(v);
+        })));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Ldexp}].push_back(
+        FoldFPBinaryOp(FoldLdexp));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FindILsb}].push_back(
+        FoldUnaryOp(
+            FoldUnaryIntegerOperation<Unsigned>([](uint64_t a) -> uint64_t {
+              if (a == 0) return ~uint64_t(0);  // -1
+              uint64_t bit = 0;
+              while ((a & 1) == 0) {
+                a >>= 1;
+                ++bit;
+              }
+              return bit;
+            })));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FindUMsb}].push_back(
+        FoldUnaryOp(
+            FoldUnaryIntegerOperation<Unsigned>([](uint64_t a) -> uint64_t {
+              uint64_t bit = ~uint64_t(0);  // -1 when no bit is set
+              while (a != 0) {
+                a >>= 1;
+                ++bit;
+              }
+              return bit;
+            })));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FindSMsb}].push_back(
+        FoldUnaryOp(
+            FoldUnaryIntegerOperation<Signed>([](uint64_t a) -> uint64_t {
+              // For negative values, find the most significant 0 bit.  The
+              // operand is sign extended, so the answer is the same in 64 bits.
+              if (static_cast<int64_t>(a) < 0) a = ~a;
+              uint64_t bit = ~uint64_t(0);  // -1 for 0 and -1
+              while (a != 0) {
+                a >>= 1;
+                ++bit;
+              }
+              return bit;
             })));
   }
 }

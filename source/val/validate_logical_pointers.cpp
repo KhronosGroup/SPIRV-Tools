@@ -182,6 +182,11 @@ spv_result_t ValidateLogicalPointerOperands(ValidationState_t& _,
     case spv::Op::OpRayQueryGetRayFlagsKHR:
     case spv::Op::OpRayQueryGetIntersectionTKHR:
     case spv::Op::OpRayQueryGetIntersectionInstanceCustomIndexKHR:
+    case spv::Op::OpRayQueryGetIntersectionInstanceLevelAMDX:
+    case spv::Op::OpRayQueryGetIntersectionInstanceCustomIndexAtLevelAMDX:
+    case spv::Op::OpRayQueryGetIntersectionInstanceIdAtLevelAMDX:
+    case spv::Op::OpRayQueryGetIntersectionObjectToWorldAtLevelAMDX:
+    case spv::Op::OpRayQueryGetIntersectionWorldToObjectAtLevelAMDX:
     case spv::Op::OpRayQueryGetIntersectionInstanceIdKHR:
     case spv::Op::
         OpRayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetKHR:
@@ -298,6 +303,9 @@ spv_result_t ValidateLogicalPointerOperands(ValidationState_t& _,
     case spv::Op::OpCooperativeVectorMatrixMulAddNV:
     case spv::Op::OpCooperativeVectorOuterProductAccumulateNV:
     case spv::Op::OpCooperativeVectorReduceSumAccumulateNV:
+    // SPV_EXT_cooperative_vector
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
+    case spv::Op::OpCooperativeVectorMatrixAccumulateEXT:
     // SPV_EXT_mesh_shader
     case spv::Op::OpEmitMeshTasksEXT:
     // SPV_AMD_shader_enqueue (spec bugs)

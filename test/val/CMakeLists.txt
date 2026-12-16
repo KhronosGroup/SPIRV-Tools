@@ -55,6 +55,7 @@ add_spvtools_unittest(TARGET val_abcde
        val_extension_spv_intel_function_variants.cpp
        val_extension_spv_intel_inline_assembly.cpp
        val_extension_spv_intel_predicated_io_test.cpp
+       val_extension_spv_ext_cooperative_vector_test.cpp
        val_extension_spv_ext_descriptor_heap.cpp
        val_ext_inst_test.cpp
        val_ext_inst_debug_test.cpp
@@ -93,6 +94,7 @@ add_spvtools_unittest(TARGET val_fghijklmnop
        val_memory_test.cpp
        val_memory_semantics_test.cpp
        val_mesh_shading_test.cpp
+       val_mlas_test.cpp
        val_misc_test.cpp
        val_modes_test.cpp
        val_non_semantic_test.cpp

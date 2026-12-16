@@ -1433,6 +1433,124 @@ INSTANTIATE_TEST_SUITE_P(TestCase, IntegerInstructionFoldingTest,
 ));
 // clang-format on
 
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslFindBitFoldingTest, IntegerInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: FindILsb 0
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindILsb %int_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, -1),
+    // Test case 1: FindILsb 4
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindILsb %int_4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2),
+    // Test case 2: FindILsb INT_MIN
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindILsb %int_min\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 31),
+    // Test case 3: FindILsb UINT_MAX
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %uint %1 FindILsb %uint_max\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 4: FindUMsb 0
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %uint %1 FindUMsb %uint_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, -1),
+    // Test case 5: FindUMsb 42
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %uint %1 FindUMsb %uint_42\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 5),
+    // Test case 6: FindUMsb 2147483649
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %uint %1 FindUMsb %uint_2147483649\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 31),
+    // Test case 7: FindUMsb -1 (all bits set)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindUMsb %int_n1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 31),
+    // Test case 8: FindSMsb 0
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, -1),
+    // Test case 9: FindSMsb -1
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_n1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, -1),
+    // Test case 10: FindSMsb 4
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2),
+    // Test case 11: FindSMsb -24
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_n24\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 4),
+    // Test case 12: FindSMsb INT_MAX
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_max\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 30),
+    // Test case 13: FindSMsb INT_MIN
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %int %1 FindSMsb %int_min\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 30)
+));
+// clang-format on
+
 using LongIntegerInstructionFoldingTest =
     ::testing::TestWithParam<InstructionFoldingCase<uint64_t>>;
 
@@ -1626,7 +1744,35 @@ INSTANTIATE_TEST_SUITE_P(
                 "%2 = OpExtInst %ulong %1 UMax %ulong_9223372036854775809 %ulong_max\n" +
                 "OpReturn\n" +
                 "OpFunctionEnd",
-            2, 18446744073709551615ull)
+            2, 18446744073709551615ull),
+        // Test case 20: fold min / -1 (signed), which overflows
+        InstructionFoldingCase<uint64_t>(
+            Header() + "%main = OpFunction %void None %void_func\n" +
+                "%main_lab = OpLabel\n" +
+                "%2 = OpSDiv %long %long_min %long_n1\n" + "OpReturn\n" +
+                "OpFunctionEnd",
+            2, 0x8000000000000000ull),
+        // Test case 21: fold min rem -1 (signed)
+        InstructionFoldingCase<uint64_t>(
+            Header() + "%main = OpFunction %void None %void_func\n" +
+                "%main_lab = OpLabel\n" +
+                "%2 = OpSRem %long %long_min %long_n1\n" + "OpReturn\n" +
+                "OpFunctionEnd",
+            2, 0ull),
+        // Test case 22: fold min mod -1 (signed)
+        InstructionFoldingCase<uint64_t>(
+            Header() + "%main = OpFunction %void None %void_func\n" +
+                "%main_lab = OpLabel\n" +
+                "%2 = OpSMod %long %long_min %long_n1\n" + "OpReturn\n" +
+                "OpFunctionEnd",
+            2, 0ull),
+        // Test case 23: fold 3 mod -3 (signed)
+        InstructionFoldingCase<uint64_t>(
+            Header() + "%main = OpFunction %void None %void_func\n" +
+                "%main_lab = OpLabel\n" +
+                "%2 = OpSMod %long %long_3 %long_n3\n" + "OpReturn\n" +
+                "OpFunctionEnd",
+            2, 0ull)
         ));
 // clang-format on
 
@@ -1752,7 +1898,23 @@ INSTANTIATE_TEST_SUITE_P(TestCase, UIntVectorInstructionFoldingTest,
           "%2 = OpBitReverse %v2uint %v2uint_1_null\n" +
           "OpReturn\n" +
           "OpFunctionEnd",
-      2, {0x80000000, 0})
+      2, {0x80000000, 0}),
+    // Test case 13: Fold bitwise or if any component is NullConstant
+    InstructionFoldingCase<std::vector<uint32_t>>(
+      Header() + "%main = OpFunction %void None %void_func\n" +
+          "%main_lab = OpLabel\n" +
+          "%2 = OpBitwiseOr %v2uint %v2uint_1_null %v2uint_0x3f800000_0xbf800000\n" +
+          "OpReturn\n" +
+          "OpFunctionEnd",
+      2, {0x3f800001, 0xbf800000}),
+    // Test case 14: Fold bitwise xor if any component is NullConstant
+    InstructionFoldingCase<std::vector<uint32_t>>(
+      Header() + "%main = OpFunction %void None %void_func\n" +
+          "%main_lab = OpLabel\n" +
+          "%2 = OpBitwiseXor %v2uint %v2uint_0x3f800000_0xbf800000 %v2uint_1_null\n" +
+          "OpReturn\n" +
+          "OpFunctionEnd",
+      2, {0x3f800001, 0xbf800000})
 ));
 // clang-format on
 
@@ -1815,6 +1977,37 @@ INSTANTIATE_TEST_SUITE_P(TestCase, IntVectorInstructionFoldingTest,
             "OpReturn\n" +
             "OpFunctionEnd",
         2, {1, 2})
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslFindBitFoldingTest, IntVectorInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: FindUMsb {2, 3}
+    InstructionFoldingCase<std::vector<int32_t>>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2int %1 FindUMsb %v2int_2_3\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {1, 1}),
+    // Test case 1: FindSMsb {-1, -24}
+    InstructionFoldingCase<std::vector<int32_t>>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2int %1 FindSMsb %v2int_n1_n24\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {-1, 4}),
+    // Test case 2: FindILsb {0, 2}
+    InstructionFoldingCase<std::vector<int32_t>>(
+        Header() + "%v2int_0_2 = OpConstantComposite %v2int %int_0 %int_2\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2int %1 FindILsb %v2int_0_2\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {-1, 1})
 ));
 // clang-format on
 
@@ -2109,6 +2302,20 @@ INSTANTIATE_TEST_SUITE_P(TestCase, FloatVectorInstructionFoldingTest,
             "OpReturn\n" +
             "OpFunctionEnd",
         2, {1.0,2.0,1.0,3.0})
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslLdexpFoldingTest, FloatVectorInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Ldexp {2, 3} {2, 3}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 Ldexp %v2float_2_3 %v2int_2_3\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {8.0f, 24.0f})
 ));
 // clang-format on
 
@@ -3911,6 +4118,90 @@ INSTANTIATE_TEST_SUITE_P(FloatConstantFoldingTest, FloatInstructionFoldingTest,
         2, 10.0f)
 ));
 
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslRoundEvenLdexpFoldingTest, FloatInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: RoundEven 0.5
+    InstructionFoldingCase<float>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 RoundEven %float_0p5\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0.0f),
+    // Test case 1: RoundEven 2.5
+    InstructionFoldingCase<float>(
+        Header() + "%float_2p5 = OpConstant %float 2.5\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 RoundEven %float_2p5\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2.0f),
+    // Test case 2: RoundEven 3.5
+    InstructionFoldingCase<float>(
+        Header() + "%float_3p5 = OpConstant %float 3.5\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 RoundEven %float_3p5\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 4.0f),
+    // Test case 3: RoundEven -2.5
+    InstructionFoldingCase<float>(
+        Header() + "%float_n2p5 = OpConstant %float -2.5\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 RoundEven %float_n2p5\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, -2.0f),
+    // Test case 4: RoundEven 1.5555
+    InstructionFoldingCase<float>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 RoundEven %float_pi\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2.0f),
+    // Test case 5: Ldexp 3.0 2
+    InstructionFoldingCase<float>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_3 %int_2\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 12.0f),
+    // Test case 6: Ldexp 0.5 -1
+    InstructionFoldingCase<float>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_0p5 %int_n1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0.25f),
+    // Test case 7: Ldexp 0.5 128 (largest allowed exp)
+    InstructionFoldingCase<float>(
+        Header() + "%int_128 = OpConstant %int 128\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_0p5 %int_128\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, std::ldexp(0.5f, 128))
+,
+    // Test case 8: Ldexp 4.0 0xFE (8-bit, read as -2)
+    InstructionFoldingCase<float>(
+        Header() + "%ubyte_254 = OpConstant %ubyte 254\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_4 %ubyte_254\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 1.0f)
+));
+// clang-format on
+
 INSTANTIATE_TEST_SUITE_P(MinMaxZeroFoldingTest, FloatBitsInstructionFoldingTest,
 ::testing::Values(
     // Test case 0: Fold FMin 0.0 -0.0
@@ -4568,6 +4859,37 @@ INSTANTIATE_TEST_SUITE_P(DoubleConstantFoldingTest, DoubleInstructionFoldingTest
             "OpReturn\n" +
             "OpFunctionEnd",
             2, std::numeric_limits<double>::quiet_NaN())
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslRoundEvenLdexpFoldingTest, DoubleInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: RoundEven 0.5
+    InstructionFoldingCase<double>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 RoundEven %double_0p5\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0.0),
+    // Test case 1: Ldexp 2.0 3
+    InstructionFoldingCase<double>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 Ldexp %double_2 %int_3\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 16.0),
+    // Test case 2: Ldexp 0.5 1024 (largest allowed exp, uint)
+    InstructionFoldingCase<double>(
+        Header() + "%uint_1024 = OpConstant %uint 1024\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 Ldexp %double_0p5 %uint_1024\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, std::ldexp(0.5, 1024))
 ));
 // clang-format on
 
@@ -5787,6 +6109,56 @@ INSTANTIATE_TEST_SUITE_P(IntegerArithmeticTestCases, GeneralInstructionFoldingTe
         2, 0)
 ));
 
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslLdexpNoFoldTest, GeneralInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Don't fold Ldexp with exp > 128
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_1 %int_1073741824\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 1: Don't fold Ldexp with exp < -126
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_1 %int_min\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 2: Don't fold Ldexp that overflows
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%int_128 = OpConstant %int 128\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_2 %int_128\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 3: Don't fold Ldexp with exp < -1022 (double)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%int_n1023 = OpConstant %int -1023\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 Ldexp %double_1 %int_n1023\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0)
+,
+    // Test case 4: Don't fold Ldexp with exp 0x80 (8-bit, read as -128)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%ubyte_128 = OpConstant %ubyte 128\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Ldexp %float_0p5 %ubyte_128\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0)
+));
+// clang-format on
+
 INSTANTIATE_TEST_SUITE_P(CompositeExtractFoldingTest, GeneralInstructionFoldingTest,
 ::testing::Values(
     // Test case 0: fold Insert feeding extract
@@ -6446,7 +6818,27 @@ INSTANTIATE_TEST_SUITE_P(FloatRedundantFoldingTest, GeneralInstructionFoldingTes
             "%2 = OpISub %int %3 %3\n" +
             "OpReturn\n" +
             "OpFunctionEnd",
-        2, INT_NULL_ID)
+        2, INT_NULL_ID),
+    // Test case 38: Don't fold 2.0 / -n (half)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%n = OpVariable %_ptr_half Function\n" +
+            "%3 = OpLoad %half %n\n" +
+            "%4 = OpFNegate %half %3\n" +
+            "%2 = OpFDiv %half %half_2 %4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 39: Don't fold n / -n (cooperative matrix)
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%3 = OpFNegate %float_coop_matrix %undef_float_coop_matrix\n" +
+            "%2 = OpFDiv %float_coop_matrix %undef_float_coop_matrix %3\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0)
 ));
 
 INSTANTIATE_TEST_SUITE_P(DoubleRedundantFoldingTest, GeneralInstructionFoldingTest,

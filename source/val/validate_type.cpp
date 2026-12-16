@@ -878,6 +878,103 @@ spv_result_t ValidateTypeCooperativeMatrix(ValidationState_t& _,
   return SPV_SUCCESS;
 }
 
+bool IsValidCooperativeVectorMatrixComponentType(uint64_t value) {
+  return value <= static_cast<uint64_t>(spv::ComponentType::UnsignedInt64EXT) ||
+         (value >=
+              static_cast<uint64_t>(spv::ComponentType::SignedInt8PackedEXT) &&
+          value <= static_cast<uint64_t>(spv::ComponentType::FloatE5M2EXT));
+}
+
+spv_result_t ValidateTypeCooperativeVectorMatrixEXT(ValidationState_t& _,
+                                                    const Instruction* inst) {
+  const char* opcode_name = "OpTypeCooperativeVectorMatrixEXT";
+
+  const auto validate_constant = [&](uint32_t operand_index,
+                                     const char* operand_name,
+                                     uint32_t* id) -> spv_result_t {
+    *id = inst->GetOperandAs<uint32_t>(operand_index);
+    const auto* value = _.FindDef(*id);
+    if (!value || !_.IsIntScalarType(value->type_id(), 32) ||
+        !spvOpcodeIsConstant(value->opcode())) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " " << operand_name << " <id> "
+             << _.getIdName(*id)
+             << " is not a 32-bit integer constant instruction.";
+    }
+    return SPV_SUCCESS;
+  };
+
+  uint32_t component_type_id = 0;
+  if (auto error = validate_constant(1, "Component Type", &component_type_id)) {
+    return error;
+  }
+  uint64_t component_type = 0;
+  if (_.EvalConstantValUint64(component_type_id, &component_type) &&
+      !IsValidCooperativeVectorMatrixComponentType(component_type)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " Component Type <id> "
+           << _.getIdName(component_type_id)
+           << " does not correspond to a Cooperative Vector Matrix "
+              "Component Type.";
+  }
+
+  uint32_t rows_id = 0;
+  if (auto error = validate_constant(2, "Rows", &rows_id)) return error;
+  uint64_t rows = 0;
+  if (_.EvalConstantValUint64(rows_id, &rows) && rows == 0) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " Rows <id> " << _.getIdName(rows_id)
+           << " value must be greater than zero.";
+  }
+
+  uint32_t columns_id = 0;
+  if (auto error = validate_constant(3, "Columns", &columns_id)) return error;
+  uint64_t columns = 0;
+  if (_.EvalConstantValUint64(columns_id, &columns) && columns == 0) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " Columns <id> " << _.getIdName(columns_id)
+           << " value must be greater than zero.";
+  }
+
+  uint32_t use_id = 0;
+  if (auto error = validate_constant(4, "Use", &use_id)) return error;
+  uint64_t use = 0;
+  if (_.EvalConstantValUint64(use_id, &use)) {
+    if (use == static_cast<uint64_t>(spv::CooperativeMatrixUse::MatrixAKHR)) {
+      if (!_.HasCapability(spv::Capability::CooperativeVectorEXT)) {
+        return _.diag(SPV_ERROR_INVALID_CAPABILITY, inst)
+               << opcode_name
+               << " with Use MatrixAKHR requires the CooperativeVectorEXT "
+                  "capability.";
+      }
+    } else if (use == static_cast<uint64_t>(
+                          spv::CooperativeMatrixUse::MatrixAccumulatorKHR)) {
+      if (!_.HasCapability(spv::Capability::CooperativeVectorTrainingEXT)) {
+        return _.diag(SPV_ERROR_INVALID_CAPABILITY, inst)
+               << opcode_name
+               << " with Use MatrixAccumulatorKHR requires the "
+                  "CooperativeVectorTrainingEXT capability.";
+      }
+      if (spvIsVulkanEnv(_.context()->target_env) &&
+          component_type !=
+              static_cast<uint64_t>(spv::ComponentType::Float16EXT) &&
+          component_type !=
+              static_cast<uint64_t>(spv::ComponentType::Float32EXT)) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << opcode_name
+               << " with Use MatrixAccumulatorKHR Component Type must be "
+                  "Float16EXT or Float32EXT in the Vulkan environment.";
+      }
+    } else {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " Use <id> " << _.getIdName(use_id)
+             << " must be MatrixAKHR or MatrixAccumulatorKHR.";
+    }
+  }
+
+  return SPV_SUCCESS;
+}
+
 spv_result_t ValidateTypeUntypedPointerKHR(ValidationState_t& _,
                                            const Instruction* inst) {
   if (spvIsVulkanEnv(_.context()->target_env)) {
@@ -1158,6 +1255,10 @@ spv_result_t TypePass(ValidationState_t& _, const Instruction* inst) {
     case spv::Op::OpTypeCooperativeMatrixNV:
     case spv::Op::OpTypeCooperativeMatrixKHR:
       if (auto error = ValidateTypeCooperativeMatrix(_, inst)) return error;
+      break;
+    case spv::Op::OpTypeCooperativeVectorMatrixEXT:
+      if (auto error = ValidateTypeCooperativeVectorMatrixEXT(_, inst))
+        return error;
       break;
     case spv::Op::OpTypeVectorIdEXT:
       if (auto error = ValidateTypeVectorIdEXT(_, inst)) return error;

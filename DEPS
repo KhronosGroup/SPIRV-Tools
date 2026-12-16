@@ -71,14 +71,14 @@ vars = {
 
   # Commits for SPIRV-Tools dependencies
 
-  'abseil_revision': 'b1fc75d2bc0266b6a171312a90a1d491b12ee32f',
-  'effcee_revision': '05be15d8a2b985a3ffee004a5e1fcea8a0528d0a',
-  'googletest_revision': 'a46a6012a133c7c0929fdae55b321c2fe65f3c5f',
+  'abseil_revision': '667a85ed6d4894813fc9ece5cefa73955c772e78',
+  'effcee_revision': '080d3032be7e5f2571244f2e75488d748fcf37ae',
+  'googletest_revision': 'fcf5529f043a9f445af921815a8013577a69ed75',
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
-  're2_revision': '2da0056814cf180480a19f5cf811e7e1c054bf6d',
-  'spirv_headers_revision': '5c6004e758e0c80185ef2cee93ae5c10fa342a5b',
-  'mimalloc_revision': '1d8fd85aa3abe719cd9c42c855f1fc27dbccf84d',
+  're2_revision': 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
+  'spirv_headers_revision': '7944ae8122329d77f6618b5984bd95335828eb1a',
+  'mimalloc_revision': 'a959ed113802407dfc01bc6a53a5a60fc6ec6f54',
 
   # SPIRV-Tools standalone GN-only dependencies
   'chromium_testing_version': '555e7546214837372345fef14e25eed42ff2ea07',

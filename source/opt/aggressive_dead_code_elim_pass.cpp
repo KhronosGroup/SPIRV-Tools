@@ -21,6 +21,7 @@
 #include <stack>
 
 #include "source/cfa.h"
+#include "source/opt/debug_info_manager.h"
 #include "source/opt/eliminate_dead_functions_util.h"
 #include "source/opt/ir_builder.h"
 #include "source/opt/reflect.h"
@@ -535,6 +536,7 @@ uint32_t AggressiveDCEPass::GetLoadedVariableFromNonFunctionCalls(
     case spv::Op::OpCooperativeMatrixLoadNV:
     case spv::Op::OpCooperativeMatrixLoadKHR:
     case spv::Op::OpCooperativeMatrixLoadTensorNV:
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
       return GetVariableId(
           inst->GetSingleWordInOperand(kCooperativeMatrixLoadSourceAddrInIdx));
     default:
@@ -1163,6 +1165,7 @@ void AggressiveDCEPass::InitExtensions() {
       "SPV_KHR_compute_shader_derivatives",
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
+      "SPV_EXT_cooperative_vector",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_KHR_fragment_shading_rate",
       "SPV_KHR_quad_control",

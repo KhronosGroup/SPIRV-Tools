@@ -361,7 +361,8 @@ bool DoesStructContainRTA(const ValidationState_t& _, const Instruction* inst) {
 }
 
 spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
-                               uint32_t index) {
+                               uint32_t index, bool validate_dst = true,
+                               bool validate_src = true) {
   Instruction* dst_pointer_type = nullptr;
   Instruction* src_pointer_type = nullptr;  // only used for OpCopyMemory
   std::tie(dst_pointer_type, src_pointer_type) = GetPointerTypes(_, inst);
@@ -431,7 +432,7 @@ spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
   }
 
   if (mask & uint32_t(spv::MemoryAccessMask::NonPrivatePointerKHR)) {
-    if (dst_sc != spv::StorageClass::Uniform &&
+    if (validate_dst && dst_sc != spv::StorageClass::Uniform &&
         dst_sc != spv::StorageClass::Workgroup &&
         dst_sc != spv::StorageClass::CrossWorkgroup &&
         dst_sc != spv::StorageClass::Generic &&
@@ -443,7 +444,7 @@ spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
              << "Workgroup, CrossWorkgroup, Generic, Image or StorageBuffer "
              << "storage classes.";
     }
-    if (src_sc != spv::StorageClass::Max &&
+    if (validate_src && src_sc != spv::StorageClass::Max &&
         src_sc != spv::StorageClass::Uniform &&
         src_sc != spv::StorageClass::Workgroup &&
         src_sc != spv::StorageClass::CrossWorkgroup &&
@@ -894,19 +895,39 @@ spv_result_t ValidateVariableCoopMat(ValidationState_t& _,
                                      const Instruction* inst,
                                      spv::StorageClass storage_class,
                                      const Instruction& pointee) {
-  // Cooperative matrix types can only be allocated in Function or Private
-  if ((storage_class != spv::StorageClass::Function &&
-       storage_class != spv::StorageClass::Private) &&
-      _.ContainsType(pointee.id(), [](const Instruction* type_inst) {
-        auto opcode = type_inst->opcode();
-        return opcode == spv::Op::OpTypeCooperativeMatrixNV ||
-               opcode == spv::Op::OpTypeCooperativeMatrixKHR;
-      })) {
-    return _.diag(SPV_ERROR_INVALID_ID, inst)
-           << "Cooperative matrix types (or types containing them) can only be "
-              "allocated "
-           << "in Function or Private storage classes or as function "
-              "parameters";
+  if (storage_class != spv::StorageClass::Function &&
+      storage_class != spv::StorageClass::Private) {
+    if (_.ContainsType(pointee.id(), [](const Instruction* type_inst) {
+          const auto opcode = type_inst->opcode();
+          return opcode == spv::Op::OpTypeCooperativeMatrixNV ||
+                 opcode == spv::Op::OpTypeCooperativeMatrixKHR;
+        })) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << "Cooperative matrix types (or types containing them) can only "
+                "be allocated in Function or Private storage classes or as "
+                "function parameters";
+    }
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateVariableCoopVecMat(ValidationState_t& _,
+                                        const Instruction* inst,
+                                        spv::StorageClass storage_class,
+                                        const Instruction& pointee) {
+  if (storage_class != spv::StorageClass::Function &&
+      storage_class != spv::StorageClass::Private) {
+    if (_.ContainsType(pointee.id(), [](const Instruction* type_inst) {
+          return type_inst->opcode() ==
+                 spv::Op::OpTypeCooperativeVectorMatrixEXT;
+        })) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << "Cooperative vector matrix types (or types containing them) "
+                "can only be allocated in "
+                "Function or Private storage classes or as function "
+                "parameters";
+    }
   }
 
   return SPV_SUCCESS;
@@ -1421,6 +1442,9 @@ spv_result_t ValidateVariable(ValidationState_t& _, const Instruction* inst) {
       return error;
     if (auto error = ValidateVariableCoopMat(_, inst, storage_class, *pointee))
       return error;
+    if (auto error =
+            ValidateVariableCoopVecMat(_, inst, storage_class, *pointee))
+      return error;
   }
 
   if (spvIsVulkanEnv(_.context()->target_env)) {
@@ -1799,15 +1823,21 @@ spv_result_t ValidateCopyMemoryMemoryAccess(ValidationState_t& _,
   const uint32_t first_access_index =
       inst->opcode() == spv::Op::OpCopyMemory ? 2 : 3;
   if (inst->operands().size() > first_access_index) {
-    if (auto error = CheckMemoryAccess(_, inst, first_access_index))
-      return error;
-
     const auto first_access = inst->GetOperandAs<uint32_t>(first_access_index);
     const uint32_t second_access_index =
         first_access_index + MemoryAccessNumWords(first_access);
-    if (inst->operands().size() > second_access_index) {
+    bool split_masks = inst->operands().size() > second_access_index;
+
+    // If the SPIR-V provides two memory masks, we need to validate each
+    // argument in isolation. Otherwise, the single mask applies to both.
+    if (auto error =
+            CheckMemoryAccess(_, inst, first_access_index, true, !split_masks))
+      return error;
+
+    if (split_masks) {
       if (_.features().copy_memory_permits_two_memory_accesses) {
-        if (auto error = CheckMemoryAccess(_, inst, second_access_index))
+        if (auto error =
+                CheckMemoryAccess(_, inst, second_access_index, false, true))
           return error;
 
         // In the two-access form in SPIR-V 1.4 and later:
@@ -3787,6 +3817,125 @@ spv_result_t ValidateCooperativeVectorMatrixMulNV(ValidationState_t& _,
   return SPV_SUCCESS;
 }
 
+spv_result_t ValidateCooperativeVectorMatrixPointerEXT(
+    ValidationState_t& _, const Instruction* inst, const char* opcode_name,
+    const char* operand_name, uint32_t pointer_index, bool allow_workgroup,
+    bool allow_vector) {
+  const uint32_t pointer_id = inst->GetOperandAs<uint32_t>(pointer_index);
+  const auto* pointer = _.FindDef(pointer_id);
+  if (!pointer ||
+      (_.addressing_model() == spv::AddressingModel::Logical &&
+       ((!_.features().variable_pointers &&
+         !spvOpcodeReturnsLogicalPointer(pointer->opcode())) ||
+        (_.features().variable_pointers &&
+         !spvOpcodeReturnsLogicalVariablePointer(pointer->opcode()))))) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " <id> "
+           << _.getIdName(pointer_id) << " is not a logical pointer.";
+  }
+
+  const auto* pointer_type = _.FindDef(pointer->type_id());
+  if (!pointer_type ||
+      (pointer_type->opcode() != spv::Op::OpTypePointer &&
+       pointer_type->opcode() != spv::Op::OpTypeUntypedPointerKHR)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " <id> "
+           << _.getIdName(pointer_id) << " does not have a pointer type.";
+  }
+
+  const auto storage_class = pointer_type->GetOperandAs<spv::StorageClass>(1);
+  if ((!allow_workgroup && storage_class == spv::StorageClass::Workgroup) ||
+      (storage_class != spv::StorageClass::Workgroup &&
+       storage_class != spv::StorageClass::CrossWorkgroup &&
+       storage_class != spv::StorageClass::StorageBuffer &&
+       storage_class != spv::StorageClass::PhysicalStorageBuffer)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " storage class must be "
+           << (allow_workgroup ? "Workgroup, " : "")
+           << "CrossWorkgroup, StorageBuffer, or PhysicalStorageBuffer.";
+  }
+
+  if (pointer_type->opcode() == spv::Op::OpTypePointer) {
+    const uint32_t pointee_type_id = pointer_type->GetOperandAs<uint32_t>(2);
+    if (!_.IsScalarType(pointee_type_id) &&
+        !(allow_vector && _.IsVectorType(pointee_type_id))) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " " << operand_name << " <id> "
+             << _.getIdName(pointer_id) << " must point to a scalar"
+             << (allow_vector ? " or vector" : "") << " type.";
+    }
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateCooperativeVectorMatrixLoadMemoryEXT(
+    ValidationState_t& _, const Instruction* inst) {
+  const char* opcode_name = "OpCooperativeVectorMatrixLoadEXT";
+  if (auto error = ValidateCooperativeVectorMatrixPointerEXT(
+          _, inst, opcode_name, "Pointer", 2, false, true)) {
+    return error;
+  }
+
+  const uint32_t stride_id = inst->GetOperandAs<uint32_t>(5);
+  const auto* stride = _.FindDef(stride_id);
+  if (!stride || !_.IsIntScalarType(stride->type_id(), 32)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " Matrix Stride <id> " << _.getIdName(stride_id)
+           << " is not a scalar 32-bit integer.";
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateCooperativeVectorMatrixAccumulateMemoryEXT(
+    ValidationState_t& _, const Instruction* inst) {
+  const char* opcode_name = "OpCooperativeVectorMatrixAccumulateEXT";
+  if (auto error = ValidateCooperativeVectorMatrixPointerEXT(
+          _, inst, opcode_name, "Pointer", 0, true, true)) {
+    return error;
+  }
+
+  if (spvIsVulkanEnv(_.context()->target_env)) {
+    const auto* pointer = _.FindDef(inst->GetOperandAs<uint32_t>(0));
+    const auto* pointer_type = _.FindDef(pointer->type_id());
+    const auto storage_class = pointer_type->GetOperandAs<spv::StorageClass>(1);
+    if (storage_class != spv::StorageClass::StorageBuffer &&
+        storage_class != spv::StorageClass::PhysicalStorageBuffer) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name
+             << " Pointer storage class must be StorageBuffer or "
+                "PhysicalStorageBuffer in the Vulkan environment.";
+    }
+  }
+
+  uint64_t layout = 0;
+  const bool layout_known =
+      _.EvalConstantValUint64(inst->GetOperandAs<uint32_t>(2), &layout);
+  constexpr uint32_t kStrideIndex = 3;
+  if (inst->operands().size() > kStrideIndex) {
+    const uint32_t stride_id = inst->GetOperandAs<uint32_t>(kStrideIndex);
+    const auto* stride = _.FindDef(stride_id);
+    if (!stride || !_.IsIntScalarType(stride->type_id(), 32)) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " Matrix Stride <id> " << _.getIdName(stride_id)
+             << " is not a scalar 32-bit integer.";
+    }
+  } else if (layout_known &&
+             (layout == static_cast<uint64_t>(
+                            spv::CooperativeVectorMatrixLayout::RowMajorEXT) ||
+              layout ==
+                  static_cast<uint64_t>(
+                      spv::CooperativeVectorMatrixLayout::ColumnMajorEXT))) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name
+           << " Matrix Stride must be present for RowMajorEXT or "
+              "ColumnMajorEXT.";
+  }
+
+  return SPV_SUCCESS;
+}
+
 spv_result_t ValidatePtrComparison(ValidationState_t& _,
                                    const Instruction* inst) {
   const auto op1 = _.FindDef(inst->GetOperandAs<uint32_t>(2u));
@@ -4078,6 +4227,10 @@ spv_result_t MemoryPass(ValidationState_t& _, const Instruction* inst) {
     case spv::Op::OpCooperativeVectorMatrixMulNV:
     case spv::Op::OpCooperativeVectorMatrixMulAddNV:
       return ValidateCooperativeVectorMatrixMulNV(_, inst);
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
+      return ValidateCooperativeVectorMatrixLoadMemoryEXT(_, inst);
+    case spv::Op::OpCooperativeVectorMatrixAccumulateEXT:
+      return ValidateCooperativeVectorMatrixAccumulateMemoryEXT(_, inst);
     case spv::Op::OpPredicatedLoadINTEL:
       return ValidatePredicatedLoadINTEL(_, inst);
     case spv::Op::OpPredicatedStoreINTEL:

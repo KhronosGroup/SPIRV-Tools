@@ -502,6 +502,52 @@ OpExecutionModeId %main LocalSizeId %int_1 %int_0 %int_1
       HasSubstr("LocalSizeId execution mode must not have a product of zero"));
 }
 
+// https://github.com/KhronosGroup/SPIRV-Tools/issues/6319
+// 1048576^3 = 2^60 is 0 when the product is computed in 32 bits.
+TEST_F(ValidateMode, GLComputeLargeLocalSize) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1048576 1048576 1048576
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions()) << getDiagnosticString();
+}
+
+// 4194304^3 = 2^66 is 0 when the product is computed in 64 bits.
+TEST_F(ValidateMode, GLComputeLargeLocalSizeId) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionModeId %main LocalSizeId %int_big %int_big %int_big
+%int = OpTypeInt 32 0
+%int_big = OpConstant %int 4194304
+)" + kVoidFunction;
+
+  spv_target_env env = SPV_ENV_UNIVERSAL_1_3;
+  CompileSuccessfully(spirv, env);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(env)) << getDiagnosticString();
+}
+
+TEST_F(ValidateMode, GLComputeLargeWorkgroupSize) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpDecorate %int3_big BuiltIn WorkgroupSize
+%int = OpTypeInt 32 0
+%int3 = OpTypeVector %int 3
+%int_big = OpConstant %int 4194304
+%int3_big = OpConstantComposite %int3 %int_big %int_big %int_big
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions()) << getDiagnosticString();
+}
+
 // https://github.com/KhronosGroup/SPIRV-Tools/issues/5939
 TEST_F(ValidateMode, KernelZeroLocalSize64) {
   const std::string spirv = R"(
@@ -2031,6 +2077,77 @@ OpExecutionMode %main StencilRefLessBackAMD
 
   CompileSuccessfully(spirv);
   EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateMode, FragmentShaderEarlyAndLateFragmentTestsEXTGood) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateMode,
+       FragmentShaderEarlyAndLateFragmentTestsEXTDepthReplacingGood) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+OpExecutionMode %main DepthReplacing
+OpExecutionMode %main DepthGreater
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateMode,
+       FragmentShaderEarlyAndLateFragmentTestsEXTDepthReplacingBad) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main"
+OpExecutionMode %main OriginUpperLeft
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+OpExecutionMode %main DepthReplacing
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("must also specify one of DepthGreater, DepthLess or "
+                        "DepthUnchanged execution modes"));
+}
+
+TEST_F(ValidateMode, FragmentShaderEarlyAndLateFragmentTestsEXTVertexBad) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability ShaderEarlyAndLateFragmentTestsEXT
+OpExtension "SPV_EXT_shader_early_and_late_fragment_tests"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %main "main"
+OpExecutionMode %main EarlyAndLateFragmentTestsEXT
+)" + kVoidFunction;
+
+  CompileSuccessfully(spirv);
+  EXPECT_THAT(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr(
+          "Execution mode can only be used with the Fragment execution model"));
 }
 
 TEST_F(ValidateMode, FragmentShaderDemoteVertexBad) {

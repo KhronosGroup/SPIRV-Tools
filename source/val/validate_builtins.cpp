@@ -207,6 +207,7 @@ bool IsExecutionModelValidForRtBuiltIn(spv::BuiltIn builtin,
         return true;
       }
       break;
+    case spv::BuiltIn::HitInstanceLevelAMDX:
     case spv::BuiltIn::InstanceCustomIndexKHR:
     case spv::BuiltIn::InstanceId:
     case spv::BuiltIn::RayGeometryIndexKHR:
@@ -3998,7 +3999,7 @@ spv_result_t BuiltInsValidator::ValidateWorkgroupSizeAtDefinition(
       bool static_z = _.EvalConstantValUint64(inst.word(5), &z_size);
       if (static_x && static_y && static_z) {
         const uint64_t product_size = x_size * y_size * z_size;
-        if (product_size == 0) {
+        if (x_size == 0 || y_size == 0 || z_size == 0) {
           return _.diag(SPV_ERROR_INVALID_DATA, &inst)
                  << "WorkgroupSize decorations must not have a static "
                     "product of zero (X = "
@@ -4871,6 +4872,7 @@ spv_result_t BuiltInsValidator::ValidateRayTracingBuiltinsAtDefinition(
         }
         break;
       case spv::BuiltIn::HitKindKHR:
+      case spv::BuiltIn::HitInstanceLevelAMDX:
       case spv::BuiltIn::InstanceCustomIndexKHR:
       case spv::BuiltIn::InstanceId:
       case spv::BuiltIn::RayGeometryIndexKHR:
@@ -5431,6 +5433,7 @@ spv_result_t BuiltInsValidator::ValidateSingleBuiltInAtDefinitionVulkan(
     case spv::BuiltIn::ObjectRayDirectionKHR:   // alias ObjectRayDirectionNV
     case spv::BuiltIn::RayTminKHR:              // alias RayTminNV
     case spv::BuiltIn::RayTmaxKHR:              // alias RayTmaxNV
+    case spv::BuiltIn::HitInstanceLevelAMDX:
     case spv::BuiltIn::InstanceCustomIndexKHR:  // alias InstanceCustomIndexNV
     case spv::BuiltIn::ObjectToWorldKHR:        // alias ObjectToWorldNV
     case spv::BuiltIn::WorldToObjectKHR:        // alias WorldToObjectNV

@@ -353,7 +353,8 @@ uint32_t GetMinCoordSize(spv::Op opcode, const ImageTypeInfo& info) {
     return GetPlaneCoordSize(info);
   }
 
-  if (opcode == spv::Op::OpImageTexelPointer) {
+  if (opcode == spv::Op::OpImageTexelPointer ||
+      opcode == spv::Op::OpUntypedImageTexelPointerEXT) {
     if (info.arrayed == 0) {
       return GetPlaneCoordSize(info);
     } else if (info.dim == spv::Dim::Dim1D) {
@@ -689,11 +690,8 @@ spv_result_t ValidateImageOperands(ValidationState_t& _,
     }
 
     uint64_t array_size = 0;
-    if (!_.EvalConstantValUint64(type_inst->word(3), &array_size)) {
-      assert(0 && "Array type definition is corrupt");
-    }
-
-    if (array_size != 4) {
+    if (_.EvalConstantValUint64(type_inst->word(3), &array_size) &&
+        array_size != 4) {
       return _.diag(SPV_ERROR_INVALID_DATA, inst)
              << "Expected Image Operand ConstOffsets to be an array of size 4";
     }
@@ -1283,7 +1281,8 @@ spv_result_t ValidateImageCoordinate(ValidationState_t& _,
   const uint32_t min_coord_size = GetMinCoordSize(opcode, info);
   const uint32_t actual_coord_size = _.GetDimension(coord_type);
 
-  if (opcode == spv::Op::OpImageTexelPointer) {
+  if (opcode == spv::Op::OpImageTexelPointer ||
+      opcode == spv::Op::OpUntypedImageTexelPointerEXT) {
     if (min_coord_size != actual_coord_size) {
       return _.diag(SPV_ERROR_INVALID_DATA, inst)
              << "Expected Coordinate to have " << min_coord_size
@@ -1537,6 +1536,14 @@ spv_result_t ValidateImageTexelPointer(ValidationState_t& _,
   if (info.dim == spv::Dim::TileImageDataEXT) {
     return _.diag(SPV_ERROR_INVALID_DATA, inst)
            << "Image Dim TileImageDataEXT cannot be used with "
+           << (isUntyped ? "OpUntypedImageTexelPointerEXT"
+                         : "OpImageTexelPointer");
+  }
+
+  if (info.arrayed == 1 && info.dim != spv::Dim::Dim1D &&
+      info.dim != spv::Dim::Dim2D && info.dim != spv::Dim::Cube) {
+    return _.diag(SPV_ERROR_INVALID_DATA, inst)
+           << "Image with Arrayed 1 must have Dim 1D, 2D, or Cube with "
            << (isUntyped ? "OpUntypedImageTexelPointerEXT"
                          : "OpImageTexelPointer");
   }
@@ -2502,7 +2509,7 @@ spv_result_t ValidateImageProcessingQCOMDecoration(ValidationState_t& _, int id,
   int texture_id = ld_inst->GetOperandAs<int>(2);  // variable to load
   if (!_.HasDecoration(texture_id, decor)) {
     return _.diag(SPV_ERROR_INVALID_DATA, ld_inst)
-           << "Missing decoration " << _.SpvDecorationString(decor);
+           << "Missing decoration " << spv::DecorationToString(decor);
   }
 
   return SPV_SUCCESS;
@@ -2520,12 +2527,12 @@ spv_result_t ValidateImageProcessing2QCOMWindowDecoration(ValidationState_t& _,
     spv::Decoration decor = spv::Decoration::BlockMatchTextureQCOM;
     if (!_.HasDecoration(texture_id, decor)) {
       return _.diag(SPV_ERROR_INVALID_DATA, ld_inst)
-             << "Missing decoration " << _.SpvDecorationString(decor);
+             << "Missing decoration " << spv::DecorationToString(decor);
     }
     decor = spv::Decoration::BlockMatchSamplerQCOM;
     if (!_.HasDecoration(texture_id, decor)) {
       return _.diag(SPV_ERROR_INVALID_DATA, ld_inst)
-             << "Missing decoration " << _.SpvDecorationString(decor);
+             << "Missing decoration " << spv::DecorationToString(decor);
     }
   } else {
     const Instruction* si_inst = ld_inst;
@@ -2539,7 +2546,7 @@ spv_result_t ValidateImageProcessing2QCOMWindowDecoration(ValidationState_t& _,
     spv::Decoration decor = spv::Decoration::BlockMatchTextureQCOM;
     if (!_.HasDecoration(texture_id, decor)) {
       return _.diag(SPV_ERROR_INVALID_DATA, ld_inst)
-             << "Missing decoration " << _.SpvDecorationString(decor);
+             << "Missing decoration " << spv::DecorationToString(decor);
     }
     int s_idx = si_inst->GetOperandAs<int>(3);  // sampler
     const Instruction* s_ld_inst = _.FindDef(s_idx);
@@ -2551,7 +2558,7 @@ spv_result_t ValidateImageProcessing2QCOMWindowDecoration(ValidationState_t& _,
     decor = spv::Decoration::BlockMatchSamplerQCOM;
     if (!_.HasDecoration(sampler_id, decor)) {
       return _.diag(SPV_ERROR_INVALID_DATA, ld_inst)
-             << "Missing decoration " << _.SpvDecorationString(decor);
+             << "Missing decoration " << spv::DecorationToString(decor);
     }
   }
 
