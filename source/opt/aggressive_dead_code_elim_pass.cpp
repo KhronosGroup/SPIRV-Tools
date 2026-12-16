@@ -21,6 +21,7 @@
 #include <stack>
 
 #include "source/cfa.h"
+#include "source/opt/debug_info_manager.h"
 #include "source/opt/eliminate_dead_functions_util.h"
 #include "source/opt/ir_builder.h"
 #include "source/opt/reflect.h"
@@ -57,6 +58,7 @@ constexpr uint32_t kDebugValueValueInIdx = 3;
 // spv::Op::OpDecorate
 // spv::Op::OpMemberDecorate
 // spv::Op::OpDecorateId
+// spv::Op::OpMemberDecorateIdEXT
 // spv::Op::OpDecorateStringGOOGLE
 // spv::Op::OpDecorationGroup
 struct DecorationLess {
@@ -75,6 +77,7 @@ struct DecorationLess {
       PRIORITY_CASE(spv::Op::OpDecorate)
       PRIORITY_CASE(spv::Op::OpMemberDecorate)
       PRIORITY_CASE(spv::Op::OpDecorateId)
+      PRIORITY_CASE(spv::Op::OpMemberDecorateIdEXT)
       PRIORITY_CASE(spv::Op::OpDecorateStringGOOGLE)
       // OpDecorationGroup is lowest priority to ensure use/def chains remain
       // usable for instructions that target this group.
@@ -458,20 +461,23 @@ void AggressiveDCEPass::AddDebugInstructionsToWorkList(
 }
 
 void AggressiveDCEPass::AddDecorationsToWorkList(const Instruction* inst) {
-  // Add OpDecorateId instructions that apply to this instruction to the work
-  // list.  We use the decoration manager to look through the group
-  // decorations to get to the OpDecorate* instructions themselves.
+  // Add OpDecorateId and OpMemberDecorateIdEXT instructions that apply to this
+  // instruction to the work list.  We use the decoration manager to look
+  // through the group decorations to get to the OpDecorate* instructions
+  // themselves.
   auto decorations =
       get_decoration_mgr()->GetDecorationsFor(inst->result_id(), false);
   for (Instruction* dec : decorations) {
-    // We only care about OpDecorateId instructions because the are the only
-    // decorations that will reference an id that will have to be kept live
-    // because of that use.
-    if (dec->opcode() != spv::Op::OpDecorateId) {
+    // We only care about OpDecorateId and OpMemberDecorateIdEXT instructions
+    // because they are the only decorations that will reference an id that
+    // will have to be kept live because of that use.
+    if (dec->opcode() != spv::Op::OpDecorateId &&
+        dec->opcode() != spv::Op::OpMemberDecorateIdEXT) {
       continue;
     }
-    if (spv::Decoration(dec->GetSingleWordInOperand(1)) ==
-        spv::Decoration::HlslCounterBufferGOOGLE) {
+    if (dec->opcode() == spv::Op::OpDecorateId &&
+        spv::Decoration(dec->GetSingleWordInOperand(1)) ==
+            spv::Decoration::HlslCounterBufferGOOGLE) {
       // These decorations should not force the use id to be live.  It will be
       // removed if either the target or the in operand are dead.
       continue;
@@ -530,6 +536,7 @@ uint32_t AggressiveDCEPass::GetLoadedVariableFromNonFunctionCalls(
     case spv::Op::OpCooperativeMatrixLoadNV:
     case spv::Op::OpCooperativeMatrixLoadKHR:
     case spv::Op::OpCooperativeMatrixLoadTensorNV:
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
       return GetVariableId(
           inst->GetSingleWordInOperand(kCooperativeMatrixLoadSourceAddrInIdx));
     default:
@@ -911,6 +918,7 @@ bool AggressiveDCEPass::ProcessGlobalValues() {
     switch (annotation->opcode()) {
       case spv::Op::OpDecorate:
       case spv::Op::OpMemberDecorate:
+      case spv::Op::OpMemberDecorateIdEXT:
       case spv::Op::OpDecorateStringGOOGLE:
       case spv::Op::OpMemberDecorateStringGOOGLE:
         if (IsTargetDead(annotation)) {
@@ -1094,6 +1102,7 @@ void AggressiveDCEPass::InitExtensions() {
       "SPV_AMD_shader_explicit_vertex_parameter",
       "SPV_AMD_shader_trinary_minmax",
       "SPV_AMD_gcn_shader",
+      "SPV_KHR_float_controls",
       "SPV_KHR_shader_ballot",
       "SPV_AMD_shader_ballot",
       "SPV_AMD_gpu_shader_half_float",
@@ -1156,6 +1165,7 @@ void AggressiveDCEPass::InitExtensions() {
       "SPV_KHR_compute_shader_derivatives",
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
+      "SPV_EXT_cooperative_vector",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_KHR_fragment_shading_rate",
       "SPV_KHR_quad_control",

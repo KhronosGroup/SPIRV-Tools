@@ -139,6 +139,10 @@ CodeGenerator GetInMainCodeGenerator(const char* const built_in,
       execution_modes << "OpExecutionMode %" << entry_point.name
                       << " DepthReplacing\n";
     }
+    if (0 == std::strcmp(built_in, "FragStencilRefEXT")) {
+      execution_modes << "OpExecutionMode %" << entry_point.name
+                      << " StencilRefReplacingEXT\n";
+    }
   }
   if (0 == std::strcmp(execution_model, "Geometry")) {
     execution_modes << "OpExecutionMode %" << entry_point.name
@@ -309,6 +313,10 @@ CodeGenerator GetInFunctionCodeGenerator(const char* const built_in,
       execution_modes << "OpExecutionMode %" << entry_point.name
                       << " DepthReplacing\n";
     }
+    if (0 == std::strcmp(built_in, "FragStencilRefEXT")) {
+      execution_modes << "OpExecutionMode %" << entry_point.name
+                      << " StencilRefReplacingEXT\n";
+    }
   }
   if (0 == std::strcmp(execution_model, "Geometry")) {
     execution_modes << "OpExecutionMode %" << entry_point.name
@@ -465,6 +473,10 @@ CodeGenerator GetVariableCodeGenerator(const char* const built_in,
     if (0 == std::strcmp(built_in, "FragDepth")) {
       execution_modes << "OpExecutionMode %" << entry_point.name
                       << " DepthReplacing\n";
+    }
+    if (0 == std::strcmp(built_in, "FragStencilRefEXT")) {
+      execution_modes << "OpExecutionMode %" << entry_point.name
+                      << " StencilRefReplacingEXT\n";
     }
   }
   if (0 == std::strcmp(execution_model, "Geometry")) {
@@ -2235,6 +2247,61 @@ INSTANTIATE_TEST_SUITE_P(
                               "needs to be a 32-bit int scalar",
                               "is not an int scalar"))));
 
+INSTANTIATE_TEST_SUITE_P(
+    HitInstanceLevelAMDXSuccess,
+    ValidateGenericCombineBuiltInExecutionModelDataTypeCapabilityExtensionResult,
+    Combine(
+        Values(SPV_ENV_VULKAN_1_2), Values("HitInstanceLevelAMDX"),
+        Values("IntersectionKHR", "AnyHitKHR", "ClosestHitKHR"),
+        Values("Input"), Values("%u32", "%i32"),
+        Values("OpCapability RayTracingMultiLevelAccelerationStructureAMDX\n"),
+        Values("OpExtension \"SPV_KHR_ray_tracing\"\n"
+               "OpExtension \"SPV_AMDX_multi_level_acceleration_structure\"\n"),
+        Values(nullptr), Values(TestResult())));
+
+INSTANTIATE_TEST_SUITE_P(
+    HitInstanceLevelAMDXInvalidExecutionModel,
+    ValidateGenericCombineBuiltInExecutionModelDataTypeCapabilityExtensionResult,
+    Combine(
+        Values(SPV_ENV_VULKAN_1_2), Values("HitInstanceLevelAMDX"),
+        Values("RayGenerationKHR", "MissKHR", "CallableKHR", "GLCompute"),
+        Values("Input"), Values("%u32"),
+        Values("OpCapability RayTracingMultiLevelAccelerationStructureAMDX\n"),
+        Values("OpExtension \"SPV_KHR_ray_tracing\"\n"
+               "OpExtension \"SPV_AMDX_multi_level_acceleration_structure\"\n"),
+        Values(nullptr),
+        Values(TestResult(SPV_ERROR_INVALID_DATA,
+                          "Vulkan spec does not allow BuiltIn",
+                          "to be used with the execution model"))));
+
+INSTANTIATE_TEST_SUITE_P(
+    HitInstanceLevelAMDXInvalidStorageClass,
+    ValidateGenericCombineBuiltInExecutionModelDataTypeCapabilityExtensionResult,
+    Combine(
+        Values(SPV_ENV_VULKAN_1_2), Values("HitInstanceLevelAMDX"),
+        Values("IntersectionKHR", "AnyHitKHR", "ClosestHitKHR"),
+        Values("Output"), Values("%u32"),
+        Values("OpCapability RayTracingMultiLevelAccelerationStructureAMDX\n"),
+        Values("OpExtension \"SPV_KHR_ray_tracing\"\n"
+               "OpExtension \"SPV_AMDX_multi_level_acceleration_structure\"\n"),
+        Values(nullptr),
+        Values(TestResult(SPV_ERROR_INVALID_DATA, "Vulkan spec allows",
+                          "used for variables with Input storage class"))));
+
+INSTANTIATE_TEST_SUITE_P(
+    HitInstanceLevelAMDXInvalidType,
+    ValidateGenericCombineBuiltInExecutionModelDataTypeCapabilityExtensionResult,
+    Combine(
+        Values(SPV_ENV_VULKAN_1_2), Values("HitInstanceLevelAMDX"),
+        Values("IntersectionKHR", "AnyHitKHR", "ClosestHitKHR"),
+        Values("Input"), Values("%f32", "%u32vec3", "%u64"),
+        Values("OpCapability RayTracingMultiLevelAccelerationStructureAMDX\n"),
+        Values("OpExtension \"SPV_KHR_ray_tracing\"\n"
+               "OpExtension \"SPV_AMDX_multi_level_acceleration_structure\"\n"),
+        Values(nullptr),
+        Values(TestResult(SPV_ERROR_INVALID_DATA,
+                          "needs to be a 32-bit int scalar"))));
+
 // PrimitiveId needs special negative testing because it has non-RT uses
 INSTANTIATE_TEST_SUITE_P(
     PrimitiveIdRTNotExecutionMode,
@@ -2747,6 +2814,10 @@ CodeGenerator GetArrayedVariableCodeGenerator(const char* const built_in,
     if (0 == std::strcmp(built_in, "FragDepth")) {
       execution_modes << "OpExecutionMode %" << entry_point.name
                       << " DepthReplacing\n";
+    }
+    if (0 == std::strcmp(built_in, "FragStencilRefEXT")) {
+      execution_modes << "OpExecutionMode %" << entry_point.name
+                      << " StencilRefReplacingEXT\n";
     }
   }
   if (0 == std::strcmp(execution_model, "Geometry")) {
@@ -3634,6 +3705,36 @@ TEST_F(ValidateBuiltIns,
               HasSubstr("VUID-FragDepth-FragDepth-04216"));
 }
 
+TEST_F(ValidateBuiltIns, VulkanFragStencilRefNoExecutionMode) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpCapability StencilExportEXT
+OpExtension "SPV_EXT_shader_stencil_export"
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %stencil
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %stencil BuiltIn FragStencilRefEXT
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%pointer = OpTypePointer Output %int
+%one = OpConstant %int 1
+%stencil = OpVariable %pointer Output
+%main = OpFunction %void None %function
+%entry = OpLabel
+OpStore %stencil %one
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_0);
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions(SPV_ENV_VULKAN_1_0));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Vulkan spec requires StencilRefReplacingEXT execution "
+                        "mode to be declared when using BuiltIn "
+                        "FragStencilRefEXT"));
+}
+
 TEST_F(ValidateBuiltIns, AllowInstanceIdWithIntersectionShader) {
   CodeGenerator generator = CodeGenerator::GetDefaultShaderCodeGenerator();
   generator.capabilities_ += R"(
@@ -3798,6 +3899,10 @@ OpCapability GroupNonUniformBallot
     if (0 == std::strcmp(built_in, "FragDepth")) {
       execution_modes << "OpExecutionMode %" << entry_point.name
                       << " DepthReplacing\n";
+    }
+    if (0 == std::strcmp(built_in, "FragStencilRefEXT")) {
+      execution_modes << "OpExecutionMode %" << entry_point.name
+                      << " StencilRefReplacingEXT\n";
     }
   }
   if (0 == std::strcmp(execution_model, "Geometry")) {
@@ -7296,6 +7401,32 @@ TEST_F(ValidateBuiltIns, BadVulkanBuiltinPrimitiveIdFragmentWithRayTracing) {
   EXPECT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions(SPV_ENV_VULKAN_1_3));
   EXPECT_THAT(getDiagnosticString(),
               AnyVUID("VUID-PrimitiveId-Fragment-04333"));
+}
+
+TEST_F(ValidateBuiltIns, VulkanTessLevelOuterSpecConstantSize) {
+  const std::string text = R"(
+OpCapability Tessellation
+OpMemoryModel Logical GLSL450
+OpEntryPoint TessellationControl %main "main" %outer
+OpExecutionMode %main OutputVertices 3
+OpDecorate %outer BuiltIn TessLevelOuter
+OpDecorate %outer Patch
+%void = OpTypeVoid
+%voidfn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%uint = OpTypeInt 32 0
+%uint_4 = OpSpecConstant %uint 4
+%arr4 = OpTypeArray %float %uint_4
+%_ptr_Output_arr4 = OpTypePointer Output %arr4
+%outer = OpVariable %_ptr_Output_arr4 Output
+%main = OpFunction %void None %voidfn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(text, SPV_ENV_VULKAN_1_0);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_0));
 }
 
 TEST_F(ValidateBuiltIns, TessellationMissingPatch) {

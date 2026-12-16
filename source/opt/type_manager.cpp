@@ -507,6 +507,17 @@ uint32_t TypeManager::GetTypeInstruction(const Type* type) {
               {SPV_OPERAND_TYPE_ID, {coop_vec->components()}}});
       break;
     }
+    case Type::kCooperativeVectorMatrixEXT: {
+      const auto* matrix = type->AsCooperativeVectorMatrixEXT();
+      typeInst = MakeUnique<Instruction>(
+          context(), spv::Op::OpTypeCooperativeVectorMatrixEXT, 0, id,
+          std::initializer_list<Operand>{
+              {SPV_OPERAND_TYPE_ID, {matrix->component_type_id()}},
+              {SPV_OPERAND_TYPE_ID, {matrix->rows_id()}},
+              {SPV_OPERAND_TYPE_ID, {matrix->columns_id()}},
+              {SPV_OPERAND_TYPE_ID, {matrix->use_id()}}});
+      break;
+    }
     case Type::kTensorARM: {
       auto tensor_type = type->AsTensorARM();
       uint32_t const element_type =
@@ -818,6 +829,13 @@ Type* TypeManager::RebuildType(uint32_t type_id, const Type& type) {
           cv_type->components());
       break;
     }
+    case Type::kCooperativeVectorMatrixEXT: {
+      const auto* matrix = type.AsCooperativeVectorMatrixEXT();
+      rebuilt_ty = MakeUnique<CooperativeVectorMatrixEXT>(
+          matrix->component_type_id(), matrix->rows_id(), matrix->columns_id(),
+          matrix->use_id());
+      break;
+    }
     case Type::kTensorARM: {
       const TensorARM* tensor_type = type.AsTensorARM();
       const Type* element_type = tensor_type->element_type();
@@ -1102,6 +1120,11 @@ Type* TypeManager::RecordIfTypeDefinition(const Instruction& inst) {
       type = new CooperativeVectorNV(GetType(inst.GetSingleWordInOperand(0)),
                                      inst.GetSingleWordInOperand(1));
       break;
+    case spv::Op::OpTypeCooperativeVectorMatrixEXT:
+      type = new CooperativeVectorMatrixEXT(
+          inst.GetSingleWordInOperand(0), inst.GetSingleWordInOperand(1),
+          inst.GetSingleWordInOperand(2), inst.GetSingleWordInOperand(3));
+      break;
     case spv::Op::OpTypeRayQueryKHR:
       type = new RayQueryKHR();
       break;
@@ -1194,7 +1217,8 @@ void TypeManager::AttachDecoration(const Instruction& inst, Type* type) {
       }
       type->AddDecoration(std::move(data));
     } break;
-    case spv::Op::OpMemberDecorate: {
+    case spv::Op::OpMemberDecorate:
+    case spv::Op::OpMemberDecorateIdEXT: {
       const auto count = inst.NumOperands();
       const uint32_t index = inst.GetSingleWordOperand(1);
       std::vector<uint32_t> data;

@@ -56,6 +56,76 @@ bool IsAllowedTypeOrArrayOfSame(ValidationState_t& _, const Instruction& type,
   return false;
 }
 
+// Returns the SamplerHeapEXT/ResourceHeapEXT variable the pointer is derived
+// from, or null if it isn't derived from a heap
+const Instruction* FindDescriptorHeapVariable(ValidationState_t& _,
+                                              const Instruction* pointer) {
+  if (!pointer || !_.HasCapability(spv::Capability::DescriptorHeapEXT)) {
+    return nullptr;
+  }
+  uint32_t data_type = 0;
+  spv::StorageClass storage_class;
+  if (!_.GetPointerTypeInfo(pointer->type_id(), &data_type, &storage_class) ||
+      storage_class != spv::StorageClass::UniformConstant) {
+    return nullptr;
+  }
+  const Instruction* heap_variable = _.FindUntypedBaseVariable(pointer);
+  if (!heap_variable ||
+      (heap_variable->opcode() != spv::Op::OpUntypedVariableKHR &&
+       heap_variable->opcode() != spv::Op::OpVariable)) {
+    return nullptr;
+  }
+  if (!_.IsBuiltin(heap_variable->id(), spv::BuiltIn::SamplerHeapEXT) &&
+      !_.IsBuiltin(heap_variable->id(), spv::BuiltIn::ResourceHeapEXT)) {
+    return nullptr;
+  }
+  return heap_variable;
+}
+
+// SPV_EXT_descriptor_heap can only access the heap as a descriptor.
+// It does not support reading or writing it as a POD (int, struct, etc)
+// directly
+// details: https://gitlab.khronos.org/vulkan/vulkan/-/merge_requests/8631
+spv_result_t ValidateDescriptorHeapAccessType(ValidationState_t& _,
+                                              const Instruction* inst,
+                                              const Instruction* pointer,
+                                              const Instruction* type,
+                                              bool is_write = false) {
+  if (!spvIsVulkanEnv(_.context()->target_env)) {
+    return SPV_SUCCESS;
+  }
+  const Instruction* heap_variable = FindDescriptorHeapVariable(_, pointer);
+  if (!heap_variable) {
+    return SPV_SUCCESS;
+  }
+
+  // Each access is a single descriptor, an array of descriptors is not allowed.
+  // If using OpCopyMemorySized there is no type,
+  // so we can't prove it is reading a descriptor
+  if (type && _.IsDescriptorType(type->opcode())) {
+    return SPV_SUCCESS;
+  }
+
+  const bool sampler_heap =
+      _.IsBuiltin(heap_variable->id(), spv::BuiltIn::SamplerHeapEXT);
+
+  auto diag = _.diag(SPV_ERROR_INVALID_ID, inst);
+  diag << _.VkErrorID(13744) << "Op" << spvOpcodeString(inst->opcode())
+       << (is_write ? " writes to" : " reads") << " the variable <id> "
+       << _.getIdName(heap_variable->id()) << " decorated with "
+       << (sampler_heap ? "SamplerHeapEXT" : "ResourceHeapEXT");
+  if (type) {
+    diag << " as type <id> " << _.getIdName(type->id());
+  } else {
+    diag << " without a type";
+  }
+  diag << ". A descriptor heap only holds descriptors, so values accessed "
+          "through it must be a single descriptor type (OpTypeImage, "
+          "OpTypeSampler, OpTypeAccelerationStructureKHR, OpTypeTensorARM, or "
+          "OpTypeBufferEXT), an array of descriptors can't be accessed at once";
+  return diag;
+}
+
 // Returns true if the two instructions represent structs that, as far as the
 // validator can tell, have the exact same data layout.
 bool AreLayoutCompatibleStructs(ValidationState_t& _, const Instruction* type1,
@@ -291,7 +361,8 @@ bool DoesStructContainRTA(const ValidationState_t& _, const Instruction* inst) {
 }
 
 spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
-                               uint32_t index) {
+                               uint32_t index, bool validate_dst = true,
+                               bool validate_src = true) {
   Instruction* dst_pointer_type = nullptr;
   Instruction* src_pointer_type = nullptr;  // only used for OpCopyMemory
   std::tie(dst_pointer_type, src_pointer_type) = GetPointerTypes(_, inst);
@@ -361,7 +432,7 @@ spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
   }
 
   if (mask & uint32_t(spv::MemoryAccessMask::NonPrivatePointerKHR)) {
-    if (dst_sc != spv::StorageClass::Uniform &&
+    if (validate_dst && dst_sc != spv::StorageClass::Uniform &&
         dst_sc != spv::StorageClass::Workgroup &&
         dst_sc != spv::StorageClass::CrossWorkgroup &&
         dst_sc != spv::StorageClass::Generic &&
@@ -373,7 +444,7 @@ spv_result_t CheckMemoryAccess(ValidationState_t& _, const Instruction* inst,
              << "Workgroup, CrossWorkgroup, Generic, Image or StorageBuffer "
              << "storage classes.";
     }
-    if (src_sc != spv::StorageClass::Max &&
+    if (validate_src && src_sc != spv::StorageClass::Max &&
         src_sc != spv::StorageClass::Uniform &&
         src_sc != spv::StorageClass::Workgroup &&
         src_sc != spv::StorageClass::CrossWorkgroup &&
@@ -466,12 +537,12 @@ spv_result_t ValidateVariableInitializer(ValidationState_t& _,
     }
   }
 
-  // Vulkan Appendix A: Check that if contains initializer, then
-  // storage class is Output, Private, or Function.
   if (inst->operands().size() > initializer_index &&
       storage_class != spv::StorageClass::Output &&
       storage_class != spv::StorageClass::Private &&
       storage_class != spv::StorageClass::Function) {
+    // Vulkan Appendix A: Check that if contains initializer, then
+    // storage class is Output, Private, or Function.
     if (spvIsVulkanEnv(_.context()->target_env)) {
       if (storage_class == spv::StorageClass::Workgroup) {
         auto init_id = inst->GetOperandAs<uint32_t>(initializer_index);
@@ -498,6 +569,15 @@ spv_result_t ValidateVariableInitializer(ValidationState_t& _,
                << "one of the following storage classes: Output, Private, "
                << "Function or Workgroup";
       }
+    }
+    // OpenCL SPIR-V Environment: An Initializer must not be present if Storage
+    // Class is Workgroup.
+    if (storage_class == spv::StorageClass::Workgroup &&
+        spvIsOpenCLEnv(_.context()->target_env)) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << "OpVariable, <id> " << _.getIdName(inst->id())
+             << ", initializers are not allowed in Workgroup storage class "
+                "in the OpenCL environment";
     }
   }
 
@@ -709,11 +789,38 @@ spv_result_t ValidateVariableVulkanDescriptor(ValidationState_t& _,
   // Vulkan Descriptor Set Interface: Check type of UniformConstant and
   // Uniform variables.
   if (storage_class == spv::StorageClass::UniformConstant) {
-    if (!IsAllowedTypeOrArrayOfSame(
-            _, pointee,
-            {spv::Op::OpTypeImage, spv::Op::OpTypeSampler,
-             spv::Op::OpTypeSampledImage, spv::Op::OpTypeTensorARM,
-             spv::Op::OpTypeAccelerationStructureKHR})) {
+    const bool sampler_heap =
+        _.IsBuiltin(inst->id(), spv::BuiltIn::SamplerHeapEXT);
+    const bool resource_heap =
+        _.IsBuiltin(inst->id(), spv::BuiltIn::ResourceHeapEXT);
+    if (sampler_heap || resource_heap) {
+      const bool allowed =
+          sampler_heap
+              ? IsAllowedTypeOrArrayOfSame(_, pointee, {spv::Op::OpTypeSampler})
+              : IsAllowedTypeOrArrayOfSame(
+                    _, pointee,
+                    {spv::Op::OpTypeImage, spv::Op::OpTypeTensorARM,
+                     spv::Op::OpTypeAccelerationStructureKHR,
+                     spv::Op::OpTypeBufferEXT});
+      if (!allowed) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << _.VkErrorID(sampler_heap ? 13746 : 13745)
+               << "UniformConstant OpVariable <id> " << _.getIdName(inst->id())
+               << " is decorated with "
+               << (sampler_heap ? "SamplerHeapEXT" : "ResourceHeapEXT")
+               << ", so it must either be an OpUntypedVariableKHR with no "
+                  "Data Type, or be typed as "
+               << (sampler_heap
+                       ? "OpTypeSampler or an array of OpTypeSampler"
+                       : "OpTypeImage, OpTypeAccelerationStructureKHR, "
+                         "OpTypeTensorARM, OpTypeBufferEXT, or an array of one "
+                         "of these types");
+      }
+    } else if (!IsAllowedTypeOrArrayOfSame(
+                   _, pointee,
+                   {spv::Op::OpTypeImage, spv::Op::OpTypeSampler,
+                    spv::Op::OpTypeSampledImage, spv::Op::OpTypeTensorARM,
+                    spv::Op::OpTypeAccelerationStructureKHR})) {
       return _.diag(SPV_ERROR_INVALID_ID, inst)
              << _.VkErrorID(4655) << "UniformConstant OpVariable <id> "
              << _.getIdName(inst->id()) << " has illegal type.\n"
@@ -788,19 +895,39 @@ spv_result_t ValidateVariableCoopMat(ValidationState_t& _,
                                      const Instruction* inst,
                                      spv::StorageClass storage_class,
                                      const Instruction& pointee) {
-  // Cooperative matrix types can only be allocated in Function or Private
-  if ((storage_class != spv::StorageClass::Function &&
-       storage_class != spv::StorageClass::Private) &&
-      _.ContainsType(pointee.id(), [](const Instruction* type_inst) {
-        auto opcode = type_inst->opcode();
-        return opcode == spv::Op::OpTypeCooperativeMatrixNV ||
-               opcode == spv::Op::OpTypeCooperativeMatrixKHR;
-      })) {
-    return _.diag(SPV_ERROR_INVALID_ID, inst)
-           << "Cooperative matrix types (or types containing them) can only be "
-              "allocated "
-           << "in Function or Private storage classes or as function "
-              "parameters";
+  if (storage_class != spv::StorageClass::Function &&
+      storage_class != spv::StorageClass::Private) {
+    if (_.ContainsType(pointee.id(), [](const Instruction* type_inst) {
+          const auto opcode = type_inst->opcode();
+          return opcode == spv::Op::OpTypeCooperativeMatrixNV ||
+                 opcode == spv::Op::OpTypeCooperativeMatrixKHR;
+        })) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << "Cooperative matrix types (or types containing them) can only "
+                "be allocated in Function or Private storage classes or as "
+                "function parameters";
+    }
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateVariableCoopVecMat(ValidationState_t& _,
+                                        const Instruction* inst,
+                                        spv::StorageClass storage_class,
+                                        const Instruction& pointee) {
+  if (storage_class != spv::StorageClass::Function &&
+      storage_class != spv::StorageClass::Private) {
+    if (_.ContainsType(pointee.id(), [](const Instruction* type_inst) {
+          return type_inst->opcode() ==
+                 spv::Op::OpTypeCooperativeVectorMatrixEXT;
+        })) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << "Cooperative vector matrix types (or types containing them) "
+                "can only be allocated in "
+                "Function or Private storage classes or as function "
+                "parameters";
+    }
   }
 
   return SPV_SUCCESS;
@@ -904,7 +1031,7 @@ spv_result_t ValidateVariableVulkanLongVector(ValidationState_t& _,
              << _.VkErrorID(12297)
              << "Long vector types with more than 4 components (or types "
                 "containing them) not supported in storage class "
-             << StorageClassToString(storage_class);
+             << spv::StorageClassToString(storage_class);
     }
 
     if ((storage_class == spv::StorageClass::StorageBuffer ||
@@ -927,7 +1054,7 @@ spv_result_t ValidateVariableVulkanLongVector(ValidationState_t& _,
              << _.VkErrorID(12294)
              << "Long vector types with spec constant component count "
                 "not supported in storage class with explicit layout "
-             << StorageClassToString(storage_class);
+             << spv::StorageClassToString(storage_class);
     }
   } else {
     if ((storage_class != spv::StorageClass::Function &&
@@ -1249,6 +1376,18 @@ spv_result_t ValidateVariable(ValidationState_t& _, const Instruction* inst) {
         return _.diag(SPV_ERROR_INVALID_ID, inst)
                << "Data type must be a type instruction";
       }
+      // Untyped pointers are only permitted in storage classes with an explicit
+      // layout. UniformConstant only has an explicit layout if it is one of the
+      // heaps.
+      if (spvIsVulkanEnv(_.context()->target_env) &&
+          storage_class == spv::StorageClass::UniformConstant &&
+          !_.IsDescriptorHeapBaseVariable(inst)) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << _.VkErrorID(13706)
+               << "Storage class is UniformConstant, but Vulkan requires "
+                  "that an OpUntypedVariableKHR be decorated with "
+                  "SamplerHeapEXT or ResourceHeapEXT";
+      }
     } else {
       if (storage_class == spv::StorageClass::Function ||
           storage_class == spv::StorageClass::Private ||
@@ -1264,7 +1403,7 @@ spv_result_t ValidateVariable(ValidationState_t& _, const Instruction* inst) {
         if (storage_class != spv::StorageClass::UniformConstant) {
           return _.diag(SPV_ERROR_INVALID_ID, inst)
                  << _.VkErrorID(11167) << "Storage class is "
-                 << StorageClassToString(storage_class)
+                 << spv::StorageClassToString(storage_class)
                  << ", but Vulkan requires that Data Type be specified when "
                     "not using UniformConstant storage class";
         } else if (!(_.IsDescriptorHeapBaseVariable(inst))) {
@@ -1302,6 +1441,9 @@ spv_result_t ValidateVariable(ValidationState_t& _, const Instruction* inst) {
     if (auto error = ValidateVariablePointer(_, inst, storage_class, *pointee))
       return error;
     if (auto error = ValidateVariableCoopMat(_, inst, storage_class, *pointee))
+      return error;
+    if (auto error =
+            ValidateVariableCoopVecMat(_, inst, storage_class, *pointee))
       return error;
   }
 
@@ -1497,6 +1639,10 @@ spv_result_t ValidateLoad(ValidationState_t& _, const Instruction* inst) {
     }
   }
 
+  if (auto error =
+          ValidateDescriptorHeapAccessType(_, inst, pointer, result_type))
+    return error;
+
   return SPV_SUCCESS;
 }
 
@@ -1677,15 +1823,21 @@ spv_result_t ValidateCopyMemoryMemoryAccess(ValidationState_t& _,
   const uint32_t first_access_index =
       inst->opcode() == spv::Op::OpCopyMemory ? 2 : 3;
   if (inst->operands().size() > first_access_index) {
-    if (auto error = CheckMemoryAccess(_, inst, first_access_index))
-      return error;
-
     const auto first_access = inst->GetOperandAs<uint32_t>(first_access_index);
     const uint32_t second_access_index =
         first_access_index + MemoryAccessNumWords(first_access);
-    if (inst->operands().size() > second_access_index) {
+    bool split_masks = inst->operands().size() > second_access_index;
+
+    // If the SPIR-V provides two memory masks, we need to validate each
+    // argument in isolation. Otherwise, the single mask applies to both.
+    if (auto error =
+            CheckMemoryAccess(_, inst, first_access_index, true, !split_masks))
+      return error;
+
+    if (split_masks) {
       if (_.features().copy_memory_permits_two_memory_accesses) {
-        if (auto error = CheckMemoryAccess(_, inst, second_access_index))
+        if (auto error =
+                CheckMemoryAccess(_, inst, second_access_index, false, true))
           return error;
 
         // In the two-access form in SPIR-V 1.4 and later:
@@ -1798,8 +1950,21 @@ spv_result_t ValidateCopyMemory(ValidationState_t& _, const Instruction* inst) {
       return error;
     }
 
+    if (auto error =
+            ValidateDescriptorHeapAccessType(_, inst, source, copied_type))
+      return error;
+    if (auto error = ValidateDescriptorHeapAccessType(_, inst, target,
+                                                      copied_type, true))
+      return error;
+
     if (auto error = CheckMemoryAccess(_, inst, 2)) return error;
   } else {
+    if (auto error = ValidateDescriptorHeapAccessType(_, inst, source, nullptr))
+      return error;
+    if (auto error =
+            ValidateDescriptorHeapAccessType(_, inst, target, nullptr, true))
+      return error;
+
     const auto size_id = inst->GetOperandAs<uint32_t>(2);
     const auto size = _.FindDef(size_id);
     if (!size) {
@@ -1934,8 +2099,8 @@ spv_result_t ValidateCopyMemory(ValidationState_t& _, const Instruction* inst) {
             return _.diag(SPV_ERROR_INVALID_ID, inst)
                    << _.VkErrorID(11165)
                    << "Size must be a multiple of 4. This is valid if Source ("
-                   << StorageClassToString(source_sc) << ") and Target ("
-                   << StorageClassToString(source_sc)
+                   << spv::StorageClassToString(source_sc) << ") and Target ("
+                   << spv::StorageClassToString(target_sc)
                    << ") storage classes both support either 8-bit or 16-bit";
           }
           if (value % 2 != 0) {
@@ -1944,8 +2109,8 @@ spv_result_t ValidateCopyMemory(ValidationState_t& _, const Instruction* inst) {
                      << _.VkErrorID(11165)
                      << "Size must be a multiple of 2. This is valid if Source "
                         "("
-                     << StorageClassToString(source_sc) << ") and Target ("
-                     << StorageClassToString(source_sc)
+                     << spv::StorageClassToString(source_sc) << ") and Target ("
+                     << spv::StorageClassToString(target_sc)
                      << ") storage classes both support 8-bit";
             }
           }
@@ -2479,6 +2644,20 @@ spv_result_t ValidateArrayLength(ValidationState_t& state,
            << " must be a pointer to an OpTypeStruct.";
   }
 
+  if (untyped) {
+    if (const Instruction* heap_variable = FindDescriptorHeapVariable(
+            state, state.FindDef(inst->GetOperandAs<uint32_t>(3)))) {
+      return state.diag(SPV_ERROR_INVALID_ID, inst)
+             << "OpUntypedArrayLengthKHR Pointer must be a storage buffer "
+                "descriptor, but it is derived from the variable <id> "
+             << state.getIdName(heap_variable->id()) << " decorated with "
+             << (state.IsBuiltin(heap_variable->id(),
+                                 spv::BuiltIn::SamplerHeapEXT)
+                     ? "SamplerHeapEXT"
+                     : "ResourceHeapEXT");
+    }
+  }
+
   Instruction* structure_type = nullptr;
   if (untyped) {
     structure_type = state.FindDef(inst->GetOperandAs<uint32_t>(2));
@@ -2668,10 +2847,11 @@ spv_result_t ValidateCooperativeMatrixLoadStoreNV(ValidationState_t& _,
       (inst->opcode() == spv::Op::OpCooperativeMatrixLoadNV) ? 3u : 2u;
   const auto stride_id = inst->GetOperandAs<uint32_t>(stride_index);
   const auto stride = _.FindDef(stride_id);
-  if (!stride || !_.IsIntScalarType(stride->type_id())) {
+  if (!stride || !_.IsIntScalarType(stride->type_id()) ||
+      _.GetBitWidth(stride->type_id()) != 32) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
            << "Stride operand <id> " << _.getIdName(stride_id)
-           << " must be a scalar integer type.";
+           << " must be a 32-bit scalar integer type.";
   }
 
   const auto colmajor_index =
@@ -2819,10 +2999,11 @@ spv_result_t ValidateCooperativeMatrixLoadStoreKHR(ValidationState_t& _,
   if (inst->operands().size() > stride_index) {
     const auto stride_id = inst->GetOperandAs<uint32_t>(stride_index);
     const auto stride_inst = _.FindDef(stride_id);
-    if (!stride_inst || !_.IsIntScalarType(stride_inst->type_id())) {
+    if (!stride_inst || !_.IsIntScalarType(stride_inst->type_id()) ||
+        _.GetBitWidth(stride_inst->type_id()) != 32) {
       return _.diag(SPV_ERROR_INVALID_ID, inst)
              << "Stride operand <id> " << _.getIdName(stride_id)
-             << " must be a scalar integer type.";
+             << " must be a 32-bit scalar integer type.";
     }
     // Check SPV_ARM_cooperative_matrix_layouts constraints
     if (layout_requires_constant_stride &&
@@ -2913,9 +3094,11 @@ spv_result_t ValidateBufferPointerEXT(ValidationState_t& _,
   }
 
   // Buffer operand
-  auto buffer =
-      _.FindUntypedBaseVariable(_.FindDef(inst->GetOperandAs<uint32_t>(2)));
-  if (!buffer || !_.IsBuiltin(buffer->id(), spv::BuiltIn::ResourceHeapEXT)) {
+  const uint32_t buffer_id = inst->GetOperandAs<uint32_t>(2);
+  auto buffer = _.FindUntypedBaseVariable(_.FindDef(buffer_id));
+  if (_.GetIdOpcode(_.GetTypeId(buffer_id)) !=
+          spv::Op::OpTypeUntypedPointerKHR ||
+      !buffer || !_.IsBuiltin(buffer->id(), spv::BuiltIn::ResourceHeapEXT)) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
            << "OpBufferPointerEXT's buffer must be an untyped pointer"
            << " into a variable declared with the ResourceHeapEXT built-in";
@@ -3634,6 +3817,125 @@ spv_result_t ValidateCooperativeVectorMatrixMulNV(ValidationState_t& _,
   return SPV_SUCCESS;
 }
 
+spv_result_t ValidateCooperativeVectorMatrixPointerEXT(
+    ValidationState_t& _, const Instruction* inst, const char* opcode_name,
+    const char* operand_name, uint32_t pointer_index, bool allow_workgroup,
+    bool allow_vector) {
+  const uint32_t pointer_id = inst->GetOperandAs<uint32_t>(pointer_index);
+  const auto* pointer = _.FindDef(pointer_id);
+  if (!pointer ||
+      (_.addressing_model() == spv::AddressingModel::Logical &&
+       ((!_.features().variable_pointers &&
+         !spvOpcodeReturnsLogicalPointer(pointer->opcode())) ||
+        (_.features().variable_pointers &&
+         !spvOpcodeReturnsLogicalVariablePointer(pointer->opcode()))))) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " <id> "
+           << _.getIdName(pointer_id) << " is not a logical pointer.";
+  }
+
+  const auto* pointer_type = _.FindDef(pointer->type_id());
+  if (!pointer_type ||
+      (pointer_type->opcode() != spv::Op::OpTypePointer &&
+       pointer_type->opcode() != spv::Op::OpTypeUntypedPointerKHR)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " <id> "
+           << _.getIdName(pointer_id) << " does not have a pointer type.";
+  }
+
+  const auto storage_class = pointer_type->GetOperandAs<spv::StorageClass>(1);
+  if ((!allow_workgroup && storage_class == spv::StorageClass::Workgroup) ||
+      (storage_class != spv::StorageClass::Workgroup &&
+       storage_class != spv::StorageClass::CrossWorkgroup &&
+       storage_class != spv::StorageClass::StorageBuffer &&
+       storage_class != spv::StorageClass::PhysicalStorageBuffer)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " " << operand_name << " storage class must be "
+           << (allow_workgroup ? "Workgroup, " : "")
+           << "CrossWorkgroup, StorageBuffer, or PhysicalStorageBuffer.";
+  }
+
+  if (pointer_type->opcode() == spv::Op::OpTypePointer) {
+    const uint32_t pointee_type_id = pointer_type->GetOperandAs<uint32_t>(2);
+    if (!_.IsScalarType(pointee_type_id) &&
+        !(allow_vector && _.IsVectorType(pointee_type_id))) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " " << operand_name << " <id> "
+             << _.getIdName(pointer_id) << " must point to a scalar"
+             << (allow_vector ? " or vector" : "") << " type.";
+    }
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateCooperativeVectorMatrixLoadMemoryEXT(
+    ValidationState_t& _, const Instruction* inst) {
+  const char* opcode_name = "OpCooperativeVectorMatrixLoadEXT";
+  if (auto error = ValidateCooperativeVectorMatrixPointerEXT(
+          _, inst, opcode_name, "Pointer", 2, false, true)) {
+    return error;
+  }
+
+  const uint32_t stride_id = inst->GetOperandAs<uint32_t>(5);
+  const auto* stride = _.FindDef(stride_id);
+  if (!stride || !_.IsIntScalarType(stride->type_id(), 32)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name << " Matrix Stride <id> " << _.getIdName(stride_id)
+           << " is not a scalar 32-bit integer.";
+  }
+
+  return SPV_SUCCESS;
+}
+
+spv_result_t ValidateCooperativeVectorMatrixAccumulateMemoryEXT(
+    ValidationState_t& _, const Instruction* inst) {
+  const char* opcode_name = "OpCooperativeVectorMatrixAccumulateEXT";
+  if (auto error = ValidateCooperativeVectorMatrixPointerEXT(
+          _, inst, opcode_name, "Pointer", 0, true, true)) {
+    return error;
+  }
+
+  if (spvIsVulkanEnv(_.context()->target_env)) {
+    const auto* pointer = _.FindDef(inst->GetOperandAs<uint32_t>(0));
+    const auto* pointer_type = _.FindDef(pointer->type_id());
+    const auto storage_class = pointer_type->GetOperandAs<spv::StorageClass>(1);
+    if (storage_class != spv::StorageClass::StorageBuffer &&
+        storage_class != spv::StorageClass::PhysicalStorageBuffer) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name
+             << " Pointer storage class must be StorageBuffer or "
+                "PhysicalStorageBuffer in the Vulkan environment.";
+    }
+  }
+
+  uint64_t layout = 0;
+  const bool layout_known =
+      _.EvalConstantValUint64(inst->GetOperandAs<uint32_t>(2), &layout);
+  constexpr uint32_t kStrideIndex = 3;
+  if (inst->operands().size() > kStrideIndex) {
+    const uint32_t stride_id = inst->GetOperandAs<uint32_t>(kStrideIndex);
+    const auto* stride = _.FindDef(stride_id);
+    if (!stride || !_.IsIntScalarType(stride->type_id(), 32)) {
+      return _.diag(SPV_ERROR_INVALID_ID, inst)
+             << opcode_name << " Matrix Stride <id> " << _.getIdName(stride_id)
+             << " is not a scalar 32-bit integer.";
+    }
+  } else if (layout_known &&
+             (layout == static_cast<uint64_t>(
+                            spv::CooperativeVectorMatrixLayout::RowMajorEXT) ||
+              layout ==
+                  static_cast<uint64_t>(
+                      spv::CooperativeVectorMatrixLayout::ColumnMajorEXT))) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << opcode_name
+           << " Matrix Stride must be present for RowMajorEXT or "
+              "ColumnMajorEXT.";
+  }
+
+  return SPV_SUCCESS;
+}
+
 spv_result_t ValidatePtrComparison(ValidationState_t& _,
                                    const Instruction* inst) {
   const auto op1 = _.FindDef(inst->GetOperandAs<uint32_t>(2u));
@@ -3925,6 +4227,10 @@ spv_result_t MemoryPass(ValidationState_t& _, const Instruction* inst) {
     case spv::Op::OpCooperativeVectorMatrixMulNV:
     case spv::Op::OpCooperativeVectorMatrixMulAddNV:
       return ValidateCooperativeVectorMatrixMulNV(_, inst);
+    case spv::Op::OpCooperativeVectorMatrixLoadEXT:
+      return ValidateCooperativeVectorMatrixLoadMemoryEXT(_, inst);
+    case spv::Op::OpCooperativeVectorMatrixAccumulateEXT:
+      return ValidateCooperativeVectorMatrixAccumulateMemoryEXT(_, inst);
     case spv::Op::OpPredicatedLoadINTEL:
       return ValidatePredicatedLoadINTEL(_, inst);
     case spv::Op::OpPredicatedStoreINTEL:

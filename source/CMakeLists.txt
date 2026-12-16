@@ -61,6 +61,11 @@ add_custom_command(OUTPUT ${CORE_TABLES_BODY_INC_FILE} ${CORE_TABLES_HEADER_INC_
       --extinst=,${EI_arm_experimental_ml_operations}
       --extinst=,${EI_ns_debugprintf}
     DEPENDS ${GGT_SCRIPT}
+            ${spirv-tools_SOURCE_DIR}/utils/Table/__init__.py
+            ${spirv-tools_SOURCE_DIR}/utils/Table/Context.py
+            ${spirv-tools_SOURCE_DIR}/utils/Table/IndexRange.py
+            ${spirv-tools_SOURCE_DIR}/utils/Table/Operand.py
+            ${spirv-tools_SOURCE_DIR}/utils/Table/StringList.py
             ${SPIRV_CORE_GRAMMAR_JSON_FILE}
 	    ${EI_glsl}
 	    ${EI_opencl}
@@ -264,6 +269,7 @@ set(SPIRV_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_cfg.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_composites.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_constants.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_cooperative_vector.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_conversion.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_debug.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/val/validate_decorations.cpp

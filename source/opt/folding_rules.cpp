@@ -19,9 +19,11 @@
 
 #include "ir_builder.h"
 #include "source/latest_version_glsl_std_450_header.h"
+#include "source/opt/fold.h"
 #include "source/opt/ir_context.h"
 #include "source/spirv_constant.h"
 #include "source/spirv_target_env.h"
+#include "source/util/hex_float.h"
 
 namespace spvtools {
 namespace opt {
@@ -1147,7 +1149,17 @@ FoldingRule MergeDivNegateArithmetic() {
             const std::vector<const analysis::Constant*>& constants) {
     assert(inst->opcode() == spv::Op::OpFDiv);
     analysis::ConstantManager* const_mgr = context->get_constant_mgr();
+    const analysis::Type* type =
+        context->get_type_mgr()->GetType(inst->type_id());
+
+    if (type->IsCooperativeMatrix()) {
+      return false;
+    }
+
     if (!inst->IsFloatingPointFoldingAllowed()) return false;
+
+    uint32_t width = ElementWidth(type);
+    if (width != 32 && width != 64) return false;
 
     const analysis::Constant* const_input1 = ConstInput(constants);
     if (!const_input1) return false;

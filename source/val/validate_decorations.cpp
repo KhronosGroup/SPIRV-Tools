@@ -222,18 +222,16 @@ spv_result_t CheckDecorationsOfEntryPoints(ValidationState_t& vstate) {
           }
         }
 
-        // Descriptor heap's base variables have no data type in declaration.
-        if (untyped_pointers && var_instr->words().size() < 5 &&
-            vstate.IsDescriptorHeapBaseVariable(var_instr))
-          continue;
-
         // It is guaranteed (by validator ID checks) that ptr_instr is
         // OpTypePointer. Word 3 of this instruction is the type being pointed
-        // to. For untyped variables, the pointee type comes from the data type
-        // operand.
-        const uint32_t type_id =
-            untyped_pointers ? var_instr->word(4)
-                             : vstate.FindDef(var_instr->word(1))->word(3);
+        // to. For untyped variables, the pointee type comes from the optional
+        // data type operand (0 if there is none).
+        uint32_t type_id = 0;
+        if (!untyped_pointers) {
+          type_id = vstate.FindDef(var_instr->word(1))->word(3);
+        } else if (var_instr->words().size() > 4) {
+          type_id = var_instr->word(4);
+        }
         Instruction* type_instr = vstate.FindDef(type_id);
         const bool is_struct =
             type_instr && spv::Op::OpTypeStruct == type_instr->opcode();
@@ -365,7 +363,7 @@ spv_result_t CheckDecorationsOfEntryPoints(ValidationState_t& vstate) {
                   (models->size() > 1 || has_vert)) {
                 return vstate.diag(SPV_ERROR_INVALID_ID, var_instr)
                        << vstate.VkErrorID(6202)
-                       << vstate.SpvDecorationString(decoration.dec_type())
+                       << spv::DecorationToString(decoration.dec_type())
                        << " decorated variable must not be used in vertex "
                           "execution model as an Input storage class for Entry "
                           "Point id "
@@ -374,7 +372,7 @@ spv_result_t CheckDecorationsOfEntryPoints(ValidationState_t& vstate) {
                          (models->size() > 1 || has_frag)) {
                 return vstate.diag(SPV_ERROR_INVALID_ID, var_instr)
                        << vstate.VkErrorID(6201)
-                       << vstate.SpvDecorationString(decoration.dec_type())
+                       << spv::DecorationToString(decoration.dec_type())
                        << " decorated variable must not be used in fragment "
                           "execution model as an Output storage class for "
                           "Entry Point id "
@@ -577,8 +575,8 @@ spv_result_t CheckDecorationsOfBuffers(ValidationState_t& vstate) {
           if (!entry_points.empty() &&
               !hasDecoration(var_id, spv::Decoration::Binding, vstate)) {
             return vstate.diag(SPV_ERROR_INVALID_ID, vstate.FindDef(var_id))
-                   << StorageClassToString(storageClass) << " id '" << var_id
-                   << "' is missing Binding decoration.\n"
+                   << spv::StorageClassToString(storageClass) << " id '"
+                   << var_id << "' is missing Binding decoration.\n"
                    << "From ARB_gl_spirv extension:\n"
                    << "Uniform and shader storage block variables must "
                    << "also be decorated with a *Binding*.";
@@ -734,7 +732,7 @@ spv_result_t CheckDecorationsCompatibility(ValidationState_t& vstate) {
       if (already_used && AtMostOncePerId(dec_type)) {
         return vstate.diag(SPV_ERROR_INVALID_ID, vstate.FindDef(id))
                << "ID '" << id << "' decorated with "
-               << vstate.SpvDecorationString(dec_type)
+               << spv::DecorationToString(dec_type)
                << " multiple times is not allowed.";
       }
       // Verify certain mutually exclusive decorations are not both applied on
@@ -754,8 +752,8 @@ spv_result_t CheckDecorationsCompatibility(ValidationState_t& vstate) {
         if (seen_per_id.find(excl_k) != seen_per_id.end()) {
           return vstate.diag(SPV_ERROR_INVALID_ID, vstate.FindDef(id))
                  << "ID '" << id << "' decorated with both "
-                 << vstate.SpvDecorationString(dec_type) << " and "
-                 << vstate.SpvDecorationString(excl_dec_type)
+                 << spv::DecorationToString(dec_type) << " and "
+                 << spv::DecorationToString(excl_dec_type)
                  << " is not allowed.";
         }
       }
@@ -769,7 +767,7 @@ spv_result_t CheckDecorationsCompatibility(ValidationState_t& vstate) {
       if (already_used && AtMostOncePerMember(dec_type)) {
         return vstate.diag(SPV_ERROR_INVALID_ID, vstate.FindDef(id))
                << "ID '" << id << "', member '" << member_id
-               << "' decorated with " << vstate.SpvDecorationString(dec_type)
+               << "' decorated with " << spv::DecorationToString(dec_type)
                << " multiple times is not allowed.";
       }
       // Verify certain mutually exclusive decorations are not both applied on
@@ -790,8 +788,8 @@ spv_result_t CheckDecorationsCompatibility(ValidationState_t& vstate) {
           return vstate.diag(SPV_ERROR_INVALID_ID, vstate.FindDef(id))
                  << "ID '" << id << "', member '" << member_id
                  << "' decorated with both "
-                 << vstate.SpvDecorationString(dec_type) << " and "
-                 << vstate.SpvDecorationString(excl_dec_type)
+                 << spv::DecorationToString(dec_type) << " and "
+                 << spv::DecorationToString(excl_dec_type)
                  << " is not allowed.";
         }
       }

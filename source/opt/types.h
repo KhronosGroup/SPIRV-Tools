@@ -66,6 +66,7 @@ class AccelerationStructureNV;
 class CooperativeMatrixNV;
 class CooperativeMatrixKHR;
 class CooperativeVectorNV;
+class CooperativeVectorMatrixEXT;
 class RayQueryKHR;
 class HitObjectNV;
 class HitObjectEXT;
@@ -115,6 +116,7 @@ class Type {
     kCooperativeMatrixNV,
     kCooperativeMatrixKHR,
     kCooperativeVectorNV,
+    kCooperativeVectorMatrixEXT,
     kRayQueryKHR,
     kHitObjectNV,
     kHitObjectEXT,
@@ -238,6 +240,7 @@ class Type {
   DeclareCastMethod(CooperativeMatrixNV)
   DeclareCastMethod(CooperativeMatrixKHR)
   DeclareCastMethod(CooperativeVectorNV)
+  DeclareCastMethod(CooperativeVectorMatrixEXT)
   DeclareCastMethod(RayQueryKHR)
   DeclareCastMethod(HitObjectNV)
   DeclareCastMethod(HitObjectEXT)
@@ -798,6 +801,38 @@ class CooperativeVectorNV : public Type {
 
   const Type* component_type_;
   const uint32_t components_;
+};
+
+class CooperativeVectorMatrixEXT : public Type {
+ public:
+  CooperativeVectorMatrixEXT(uint32_t component_type_id, uint32_t rows,
+                             uint32_t columns, uint32_t use);
+  CooperativeVectorMatrixEXT(const CooperativeVectorMatrixEXT&) = default;
+
+  std::string str() const override;
+
+  CooperativeVectorMatrixEXT* AsCooperativeVectorMatrixEXT() override {
+    return this;
+  }
+  const CooperativeVectorMatrixEXT* AsCooperativeVectorMatrixEXT()
+      const override {
+    return this;
+  }
+
+  size_t ComputeExtraStateHash(size_t hash, SeenTypes* seen) const override;
+
+  uint32_t component_type_id() const { return component_type_id_; }
+  uint32_t rows_id() const { return rows_id_; }
+  uint32_t columns_id() const { return columns_id_; }
+  uint32_t use_id() const { return use_id_; }
+
+ private:
+  bool IsSameImpl(const Type* that, IsSameCache*) const override;
+
+  const uint32_t component_type_id_;
+  const uint32_t rows_id_;
+  const uint32_t columns_id_;
+  const uint32_t use_id_;
 };
 
 class TensorARM : public Type {

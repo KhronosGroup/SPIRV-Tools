@@ -20,6 +20,7 @@
 
 #include "ir_context.h"
 #include "iterator.h"
+#include "source/opt/debug_info_manager.h"
 #include "source/util/string_utils.h"
 
 namespace spvtools {
@@ -403,6 +404,7 @@ void LocalAccessChainConvertPass::InitExtensions() {
       "SPV_AMD_shader_explicit_vertex_parameter",
       "SPV_AMD_shader_trinary_minmax",
       "SPV_AMD_gcn_shader",
+      "SPV_KHR_float_controls",
       "SPV_KHR_shader_ballot",
       "SPV_AMD_shader_ballot",
       "SPV_AMD_gpu_shader_half_float",
@@ -462,6 +464,7 @@ void LocalAccessChainConvertPass::InitExtensions() {
       "SPV_KHR_compute_shader_derivatives",
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
+      "SPV_EXT_cooperative_vector",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_AMDX_shader_enqueue",
       "SPV_KHR_fragment_shading_rate",
