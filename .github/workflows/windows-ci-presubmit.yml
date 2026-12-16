@@ -16,6 +16,7 @@ name: Windows Presubmit
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, unlabeled]
     branches:
       - main
 
