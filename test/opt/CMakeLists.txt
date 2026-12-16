@@ -28,6 +28,7 @@ add_spvtools_unittest(TARGET opt
        code_sink_test.cpp
        combine_access_chains_test.cpp
        coop_matrix_decode_vector_opt_test.cpp
+       cooperative_vector_ext_test.cpp
        compact_ids_test.cpp
        constants_test.cpp
        constant_manager_test.cpp
@@ -35,6 +36,7 @@ add_spvtools_unittest(TARGET opt
        convert_relaxed_to_half_test.cpp
        convert_to_sampled_image_test.cpp
        convert_to_untyped_test.cpp
+       convert_ubo_to_push_constant_test.cpp
        copy_prop_array_test.cpp
        dataflow.cpp
        dead_branch_elim_test.cpp

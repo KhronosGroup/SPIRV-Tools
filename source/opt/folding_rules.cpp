@@ -19,9 +19,11 @@
 
 #include "ir_builder.h"
 #include "source/latest_version_glsl_std_450_header.h"
+#include "source/opt/fold.h"
 #include "source/opt/ir_context.h"
 #include "source/spirv_constant.h"
 #include "source/spirv_target_env.h"
+#include "source/util/hex_float.h"
 
 namespace spvtools {
 namespace opt {
@@ -329,15 +331,29 @@ uint32_t NegateConstant(analysis::ConstantManager* const_mgr,
 uint32_t Reciprocal(analysis::ConstantManager* const_mgr,
                     const analysis::Constant* c) {
   assert(const_mgr && c);
+
+  if (c->IsZero()) {
+    return 0;
+  }
+
+  if (c->type()->AsVector()) {
+    std::vector<uint32_t> words;
+    for (auto& comp : c->AsVectorConstant()->GetComponents()) {
+      uint32_t id = Reciprocal(const_mgr, comp);
+      if (id == 0) return 0;
+      words.push_back(id);
+    }
+
+    const analysis::Constant* reciprocal_const =
+        const_mgr->GetConstant(c->type(), std::move(words));
+    return const_mgr->GetDefiningInstruction(reciprocal_const)->result_id();
+  }
+
   assert(c->type()->AsFloat());
 
   uint32_t width = c->type()->AsFloat()->width();
   assert(width == 32 || width == 64);
   std::vector<uint32_t> words;
-
-  if (c->IsZero()) {
-    return 0;
-  }
 
   if (width == 64) {
     spvtools::utils::FloatProxy<double> result(1.0 / c->GetDouble());
@@ -1133,7 +1149,17 @@ FoldingRule MergeDivNegateArithmetic() {
             const std::vector<const analysis::Constant*>& constants) {
     assert(inst->opcode() == spv::Op::OpFDiv);
     analysis::ConstantManager* const_mgr = context->get_constant_mgr();
+    const analysis::Type* type =
+        context->get_type_mgr()->GetType(inst->type_id());
+
+    if (type->IsCooperativeMatrix()) {
+      return false;
+    }
+
     if (!inst->IsFloatingPointFoldingAllowed()) return false;
+
+    uint32_t width = ElementWidth(type);
+    if (width != 32 && width != 64) return false;
 
     const analysis::Constant* const_input1 = ConstInput(constants);
     if (!const_input1) return false;

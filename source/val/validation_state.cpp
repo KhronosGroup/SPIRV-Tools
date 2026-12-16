@@ -30,6 +30,7 @@
 #include "source/spirv_endian.h"
 #include "source/spirv_target_env.h"
 #include "source/table2.h"
+#include "source/util/bitutils.h"
 #include "source/util/make_unique.h"
 #include "source/val/basic_block.h"
 #include "source/val/construct.h"
@@ -1723,6 +1724,13 @@ const Instruction* ValidationState_t::FindUntypedBaseVariable(
       case spv::Op::OpUntypedArrayLengthKHR:
         base_inst = FindDef(base_inst->GetOperandAs<uint32_t>(3));
         break;
+      case spv::Op::OpAccessChain:
+      case spv::Op::OpInBoundsAccessChain:
+      case spv::Op::OpPtrAccessChain:
+      case spv::Op::OpInBoundsPtrAccessChain:
+      case spv::Op::OpCopyObject:
+        base_inst = FindDef(base_inst->GetOperandAs<uint32_t>(2));
+        break;
       case spv::Op::OpLoad:
       case spv::Op::OpAtomicLoad:
         if (GetIdOpcode(GetOperandTypeId(base_inst, 2)) ==
@@ -1782,8 +1790,10 @@ bool ValidationState_t::IsDescriptorHeapBaseVariable(const Instruction* inst) {
       IsBuiltin(base_inst->id(), spv::BuiltIn::SamplerHeapEXT) ||
       IsBuiltin(base_inst->id(), spv::BuiltIn::ResourceHeapEXT);
 
-  return FindDef(base_inst->id())->opcode() == spv::Op::OpBufferPointerEXT ||
-         (FindDef(base_inst->id())->opcode() == spv::Op::OpUntypedVariableKHR &&
+  const spv::Op base_opcode = base_inst->opcode();
+  return base_opcode == spv::Op::OpBufferPointerEXT ||
+         ((base_opcode == spv::Op::OpUntypedVariableKHR ||
+           base_opcode == spv::Op::OpVariable) &&
           is_heap_base);
 }
 
@@ -2032,6 +2042,26 @@ bool ValidationState_t::EvalConstantValInt64(uint32_t id, int64_t* val) const {
   return true;
 }
 
+bool ValidationState_t::EvalConstantValFloat32(uint32_t id, float* val) const {
+  const Instruction* inst = FindDef(id);
+  if (!inst) {
+    assert(0 && "Instruction not found");
+    return false;
+  }
+
+  if (!IsFloatScalarType(inst->type_id(), 32)) return false;
+
+  if (inst->opcode() == spv::Op::OpConstantNull) {
+    *val = 0.0f;
+  } else if (inst->opcode() == spv::Op::OpConstant) {
+    *val = spvtools::utils::BitwiseCast<float>(inst->word(3));
+  } else {
+    // Spec constant values cannot be evaluated
+    return false;
+  }
+  return true;
+}
+
 // <is_int32, is_const_int32, value>
 std::tuple<bool, bool, uint32_t> ValidationState_t::EvalInt32IfConst(
     uint32_t id) const {
@@ -2052,6 +2082,15 @@ std::tuple<bool, bool, uint32_t> ValidationState_t::EvalInt32IfConst(
 
   if (inst->opcode() == spv::Op::OpConstantNull) {
     return std::make_tuple(true, true, 0);
+  }
+
+  if (inst->opcode() == spv::Op::OpConstantSizeOfEXT) {
+    // The value is only known when the descriptor layout was provided.
+    uint64_t value = 0;
+    if (EvalConstantValUint64(id, &value)) {
+      return std::make_tuple(true, true, static_cast<uint32_t>(value));
+    }
+    return std::make_tuple(true, false, 0);
   }
 
   assert(inst->words().size() == 4);
@@ -2241,12 +2280,22 @@ bool ValidationState_t::LogicallyMatch(const Instruction* lhs,
 const Instruction* ValidationState_t::TracePointer(
     const Instruction* inst) const {
   auto base_ptr = inst;
-  while (base_ptr->opcode() == spv::Op::OpAccessChain ||
-         base_ptr->opcode() == spv::Op::OpInBoundsAccessChain ||
-         base_ptr->opcode() == spv::Op::OpPtrAccessChain ||
-         base_ptr->opcode() == spv::Op::OpInBoundsPtrAccessChain ||
-         base_ptr->opcode() == spv::Op::OpCopyObject) {
-    base_ptr = FindDef(base_ptr->GetOperandAs<uint32_t>(2u));
+  while (true) {
+    const spv::Op opcode = base_ptr->opcode();
+    if (opcode == spv::Op::OpAccessChain ||
+        opcode == spv::Op::OpInBoundsAccessChain ||
+        opcode == spv::Op::OpPtrAccessChain ||
+        opcode == spv::Op::OpInBoundsPtrAccessChain ||
+        opcode == spv::Op::OpCopyObject) {
+      base_ptr = FindDef(base_ptr->GetOperandAs<uint32_t>(2u));
+    } else if (opcode == spv::Op::OpUntypedAccessChainKHR ||
+               opcode == spv::Op::OpUntypedInBoundsAccessChainKHR ||
+               opcode == spv::Op::OpUntypedPtrAccessChainKHR ||
+               opcode == spv::Op::OpUntypedInBoundsPtrAccessChainKHR) {
+      base_ptr = FindDef(base_ptr->GetOperandAs<uint32_t>(3u));
+    } else {
+      break;
+    }
   }
   return base_ptr;
 }
@@ -2311,7 +2360,8 @@ bool ValidationState_t::ContainsSizedIntOrFloatType(uint32_t id, spv::Op type,
     }
     return false;
   };
-  return ContainsType(id, f);
+  // A pointer to a sized type doesn't contain that type.
+  return ContainsType(id, f, /* traverse_all_types = */ false);
 }
 
 bool ValidationState_t::ContainsLimitedUseIntOrFloatType(uint32_t id) const {
@@ -2336,7 +2386,8 @@ bool ValidationState_t::ContainsLimitedUseIntOrFloatType(uint32_t id) const {
     }
     return false;
   };
-  return ContainsType(id, f);
+  // A pointer to a limited use type doesn't contain that type.
+  return ContainsType(id, f, /* traverse_all_types = */ false);
 }
 
 bool ValidationState_t::ContainsRuntimeArray(uint32_t id) const {
@@ -2406,18 +2457,39 @@ std::string ValidationState_t::InspectShaderDebugInfo(const Instruction& inst) {
     } else if (opcode == spv::Op::OpReturnValue ||
                opcode == spv::Op::OpFunctionParameter) {
       InspectLineAndFunctionDefinition(ss, *func, inst);
+    } else if (opcode == spv::Op::OpLoad || opcode == spv::Op::OpStore ||
+               opcode == spv::Op::OpAccessChain ||
+               opcode == spv::Op::OpInBoundsAccessChain ||
+               opcode == spv::Op::OpPtrAccessChain ||
+               opcode == spv::Op::OpInBoundsPtrAccessChain ||
+               opcode == spv::Op::OpUntypedAccessChainKHR ||
+               opcode == spv::Op::OpUntypedInBoundsAccessChainKHR ||
+               opcode == spv::Op::OpUntypedPtrAccessChainKHR ||
+               opcode == spv::Op::OpUntypedInBoundsPtrAccessChainKHR) {
+      InspectLineAndVariable(ss, inst);
     } else {
       // Currently a fall back for anything in a function
       InspectDebugLine(ss, inst);
     }
-  } else if (opcode == spv::Op::OpVariable) {
+  } else if (opcode == spv::Op::OpVariable ||
+             opcode == spv::Op::OpUntypedVariableKHR) {
     // Know are global because not in any function
-    // TODO - test with OpUntypedVariable as well
     InspectDebugGlobalVariable(ss, inst);
+  } else if (spvOpcodeIsDecoration(opcode)) {
+    // Print the global variable being decorated
+    const Instruction* target = FindDef(inst.GetOperandAs<uint32_t>(0));
+    if (target &&
+        (target->opcode() == spv::Op::OpVariable ||
+         target->opcode() == spv::Op::OpUntypedVariableKHR) &&
+        target->function() == nullptr) {
+      InspectDebugGlobalVariable(ss, *target);
+    }
   } else if (opcode == spv::Op::OpExecutionMode ||
              opcode == spv::Op::OpExecutionModeId ||
              opcode == spv::Op::OpEntryPoint) {
     InspectEntryPoint(ss, inst);
+  } else if (opcode == spv::Op::OpFunction) {
+    InspectDebugFunctionDefinition(ss, inst);
   }
 
   return ss.str();
@@ -2647,6 +2719,37 @@ void ValidationState_t::InspectLineAndFunctionDefinition(
   const Instruction* function_inst = FindDef(func.id());
   if (function_inst) {
     InspectDebugFunctionDefinition(ss, *function_inst);
+  }
+}
+
+// For memory accesses, print both the line of the access and where the
+// variable was declared
+void ValidationState_t::InspectLineAndVariable(std::ostringstream& ss,
+                                               const Instruction& inst) {
+  InspectDebugLine(ss, inst);
+
+  // OpStore has no result, so the pointer is the first operand.
+  // UntypedAccessChain have the Base Type operand before the Base.
+  size_t pointer_index = 2;
+  if (inst.opcode() == spv::Op::OpStore) {
+    pointer_index = 0;
+  } else if (spvOpcodeGeneratesUntypedPointer(inst.opcode())) {
+    pointer_index = 3;
+  }
+  const Instruction* pointer =
+      FindDef(inst.GetOperandAs<uint32_t>(pointer_index));
+  if (!pointer) return;
+
+  const Instruction* variable = TracePointer(pointer);
+  if (!variable || (variable->opcode() != spv::Op::OpVariable &&
+                    variable->opcode() != spv::Op::OpUntypedVariableKHR)) {
+    return;
+  }
+
+  if (variable->function()) {
+    InspectDebugLocalVariable(ss, *variable->function(), *variable);
+  } else {
+    InspectDebugGlobalVariable(ss, *variable);
   }
 }
 
@@ -3407,6 +3510,14 @@ std::string ValidationState_t::VkErrorID(uint32_t id,
       return VUID_WRAP(VUID-StandaloneSpirv-OpTypeImage-06214);
     case 6314:
       return VUID_WRAP(VUID-StandaloneSpirv-PhysicalStorageBuffer64-06314);
+    case 6349:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpRayQueryInitializeKHR-06349);
+    case 6350:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpRayQueryInitializeKHR-06350);
+    case 6356:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpTraceRayKHR-06356);
+    case 6357:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpTraceRayKHR-06357);
     case 6491:
       return VUID_WRAP(VUID-StandaloneSpirv-DescriptorSet-06491);
     case 6671:
@@ -3503,6 +3614,10 @@ std::string ValidationState_t::VkErrorID(uint32_t id,
       return VUID_WRAP(VUID-StandaloneSpirv-Base-07652);
     case 7703:
       return VUID_WRAP(VUID-StandaloneSpirv-Component-07703);
+    case 7706:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpHitObjectTraceRayNV-07706);
+    case 7707:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpHitObjectTraceRayNV-07707);
     case 7951:
       return VUID_WRAP(VUID-StandaloneSpirv-SubgroupVoteKHR-07951);
     case 8720:
@@ -3548,6 +3663,10 @@ std::string ValidationState_t::VkErrorID(uint32_t id,
       return VUID_WRAP(VUID-StandaloneSpirv-OpTypeFloat-10370);
     case 10583:
       return VUID_WRAP(VUID-StandaloneSpirv-Component-10583);
+    case 10584:
+      return VUID_WRAP(VUID-StandaloneSpirv-Execution-10584);
+    case 10585:
+      return VUID_WRAP(VUID-StandaloneSpirv-Execution-10585);
     case 10589:
       return VUID_WRAP(VUID-CullPrimitiveEXT-CullPrimitiveEXT-10589);
     case 10590:
@@ -3692,6 +3811,10 @@ std::string ValidationState_t::VkErrorID(uint32_t id,
       return VUID_WRAP(VUID-StandaloneSpirv-DescriptorHeapEXT-11482);
     case 11805:
       return VUID_WRAP(VUID-StandaloneSpirv-OpArrayLength-11805);
+    case 11879:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpHitObjectTraceRayEXT-11879);
+    case 11880:
+      return VUID_WRAP(VUID-RuntimeSpirv-OpHitObjectTraceRayEXT-11880);
     case 12243:
       return VUID_WRAP(VUID-StandaloneSpirv-Scope-12243);
     case 12294:
@@ -3724,10 +3847,136 @@ std::string ValidationState_t::VkErrorID(uint32_t id,
       return VUID_WRAP(VUID-StandaloneSpirv-Base-12469);
     case 12509:
       return VUID_WRAP(VUID-StandaloneSpirv-Offset-12509);
+    case 13706:
+      return VUID_WRAP(VUID-StandaloneSpirv-UniformConstant-13706);
+    case 13743:
+      return VUID_WRAP(VUID-StandaloneSpirv-OpUntypedImageTexelPointerEXT-13743);
+    case 13744:
+      return VUID_WRAP(VUID-StandaloneSpirv-ResourceHeapEXT-13744);
+    case 13745:
+      return VUID_WRAP(VUID-StandaloneSpirv-UniformConstant-13745);
+    case 13746:
+      return VUID_WRAP(VUID-StandaloneSpirv-UniformConstant-13746);
     default:
       return "";  // unknown id
   }
   // clang-format on
+}
+
+void ValidationState_t::RegisterEntryPoint(const uint32_t id,
+                                           spv::ExecutionModel execution_model,
+                                           EntryPointDescription&& desc) {
+  entry_points_.push_back(id);
+  entry_point_to_execution_models_[id].insert(execution_model);
+  entry_point_descriptions_[id].emplace_back(desc);
+}
+
+void ValidationState_t::RegisterExecutionModeForEntryPoint(
+    uint32_t entry_point, spv::ExecutionMode execution_mode) {
+  entry_point_to_execution_modes_[entry_point].insert(execution_mode);
+}
+
+void ValidationState_t::RegisterEntryPointLocalSize(uint32_t entry_point,
+                                                    const Instruction* inst) {
+  entry_point_to_local_size_or_id_[entry_point] = inst;
+}
+
+void ValidationState_t::RegisterEntryPointOutputPrimitivesEXT(
+    uint32_t entry_point, const Instruction* inst) {
+  entry_point_to_output_primitives_[entry_point] = inst;
+}
+
+void ValidationState_t::RegisterEntryPointOutputVertices(
+    uint32_t entry_point, const Instruction* inst) {
+  entry_point_to_output_vertices_[entry_point] = inst;
+}
+
+void ValidationState_t::RegisterGraphEntryPoint(const uint32_t id) {
+  graph_entry_points_.push_back(id);
+}
+
+void ValidationState_t::AddFunctionCallTarget(const uint32_t id) {
+  function_call_targets_.insert(id);
+  current_function().AddFunctionCallTarget(id);
+}
+
+void ValidationState_t::RegisterDecorationForId(uint32_t id,
+                                                const Decoration& dec) {
+  auto& dec_list = id_decorations_[id];
+  dec_list.insert(dec);
+}
+
+std::set<Decoration>& ValidationState_t::id_decorations(uint32_t id) {
+  return id_decorations_[id];
+}
+
+ValidationState_t::FieldDecorationsIter
+ValidationState_t::id_member_decorations(uint32_t id, uint32_t member_index) {
+  const auto& decorations = id_decorations_[id];
+
+  // The decorations are sorted by member_index, so this look up will give the
+  // exact range of decorations for this member index.
+  Decoration min_decoration((spv::Decoration)0, {}, member_index);
+  Decoration max_decoration(spv::Decoration::Max, {}, member_index);
+
+  FieldDecorationsIter result;
+  result.begin = decorations.lower_bound(min_decoration);
+  result.end = decorations.upper_bound(max_decoration);
+
+  return result;
+}
+
+void ValidationState_t::registerGlobalVariable(const uint32_t id) {
+  global_vars_.insert(id);
+}
+
+void ValidationState_t::registerLocalVariable(const uint32_t id) {
+  local_vars_.insert(id);
+}
+
+void ValidationState_t::set_struct_nesting_depth(uint32_t id, uint32_t depth) {
+  struct_nesting_depth_[id] = depth;
+}
+
+uint32_t ValidationState_t::struct_nesting_depth(uint32_t id) {
+  return struct_nesting_depth_[id];
+}
+
+void ValidationState_t::SetHasNestedBlockOrBufferBlockStruct(uint32_t id,
+                                                             bool has) {
+  struct_has_nested_blockorbufferblock_struct_[id] = has;
+}
+
+bool ValidationState_t::GetHasNestedBlockOrBufferBlockStruct(uint32_t id) {
+  return struct_has_nested_blockorbufferblock_struct_[id];
+}
+
+void ValidationState_t::RegisterStructTypeWithBuiltInMember(uint32_t id) {
+  builtin_structs_.insert(id);
+}
+
+void ValidationState_t::RegisterPointerToUniformBlock(uint32_t type_id) {
+  pointer_to_uniform_block_.insert(type_id);
+}
+
+void ValidationState_t::RegisterStructForUniformBlock(uint32_t type_id) {
+  struct_for_uniform_block_.insert(type_id);
+}
+
+void ValidationState_t::RegisterPointerToStorageBuffer(uint32_t type_id) {
+  pointer_to_storage_buffer_.insert(type_id);
+}
+
+void ValidationState_t::RegisterStructForStorageBuffer(uint32_t type_id) {
+  struct_for_storage_buffer_.insert(type_id);
+}
+
+void ValidationState_t::RegisterPointerToStorageImage(uint32_t type_id) {
+  pointer_to_storage_image_.insert(type_id);
+}
+
+void ValidationState_t::RegisterPointerToTensor(uint32_t type_id) {
+  pointer_to_tensor_.insert(type_id);
 }
 
 }  // namespace val

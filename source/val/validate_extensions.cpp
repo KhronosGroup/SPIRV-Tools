@@ -168,9 +168,13 @@ std::string GetExtInstName(const ValidationState_t& _,
 // Rejects an instruction whose result or any operand uses a BFloat16 or FP8
 // (E4M3/E5M2) type, i.e. an OpTypeFloat that is not IEEE 754 encoded.
 spv_result_t ValidateExtInstFloatEncoding(ValidationState_t& _,
-                                          const Instruction* inst) {
+                                          const Instruction* inst,
+                                          spv_ext_inst_type_t ext_inst_type) {
+  const bool bfloat16_arithmetic_allowed =
+      ext_inst_type == SPV_EXT_INST_TYPE_OPENCL_STD &&
+      _.HasCapability(spv::Capability::BFloat16ArithmeticEXT);
   auto check = [&](uint32_t type_id) -> spv_result_t {
-    if (_.IsBfloat16Type(type_id)) {
+    if (!bfloat16_arithmetic_allowed && _.IsBfloat16Type(type_id)) {
       return _.diag(SPV_ERROR_INVALID_DATA, inst)
              << GetExtInstName(_, inst) << ": doesn't support BFloat16 type.";
     }
@@ -367,15 +371,6 @@ spv_result_t ValidateDebugInfoOperand(
   } while (0)
 
 // Check that the operand of a debug info instruction |inst| at |word_index|
-// is a result id of an debug info instruction with DebugTypeBasic.
-spv_result_t ValidateOperandBaseType(ValidationState_t& _,
-                                     const Instruction* inst,
-                                     uint32_t word_index) {
-  return ValidateDebugInfoOperand(_, "Base Type", CommonDebugInfoDebugTypeBasic,
-                                  inst, word_index);
-}
-
-// Check that the operand of a debug info instruction |inst| at |word_index|
 // is a result id of a debug lexical scope instruction which is one of
 // DebugCompilationUnit, DebugFunction, DebugLexicalBlock, or
 // DebugTypeComposite.
@@ -416,7 +411,7 @@ spv_result_t ValidateOperandDebugType(ValidationState_t& _,
             return true;
           // DebugTypeVectorIdEXT and DebugTypeCooperativeMatrixKHR were added
           // in NonSemantic.Shader.DebugInfo version 101.
-          if (nsdi_version >= NonSemanticShaderDebugInfoVersion &&
+          if (nsdi_version >= 101 &&
               (dbg_inst == NonSemanticShaderDebugInfoDebugTypeVectorIdEXT ||
                dbg_inst ==
                    NonSemanticShaderDebugInfoDebugTypeCooperativeMatrixKHR))
@@ -1384,6 +1379,8 @@ spv_result_t ValidateExtension(ValidationState_t& _, const Instruction* inst) {
     if (extension ==
             ExtensionToString(kSPV_KHR_workgroup_memory_explicit_layout) ||
         extension == ExtensionToString(kSPV_KHR_opacity_micromap) ||
+        extension ==
+            ExtensionToString(kSPV_AMDX_multi_level_acceleration_structure) ||
         extension == ExtensionToString(kSPV_EXT_mesh_shader) ||
         extension == ExtensionToString(kSPV_NV_shader_invocation_reorder) ||
         extension == ExtensionToString(kSPV_EXT_shader_invocation_reorder) ||
@@ -3416,10 +3413,6 @@ spv_result_t ValidateExtInstOpenClStd(ValidationState_t& _,
         }
       }
 
-      // If pointer points to an array, get the type of an element
-      if (_.IsIntArrayType(format_data_type))
-        format_data_type = _.GetComponentType(format_data_type);
-
       if (!_.IsIntScalarType(format_data_type, 8) &&
           !_.ContainsUntypedPointer(format_type)) {
         return _.diag(SPV_ERROR_INVALID_DATA, inst)
@@ -3605,7 +3598,7 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         break;
       }
       case NonSemanticShaderDebugInfoDebugTypeVectorIdEXT: {
-        CHECK_NSDI_MIN_VERSION(NonSemanticShaderDebugInfoVersion);
+        CHECK_NSDI_MIN_VERSION(101);
         CHECK_DEBUG_OPERAND("Component Type", CommonDebugInfoDebugTypeBasic, 5);
         // Component Count may be OpSpecConstant when the cooperative vector
         // type uses a specialization constant for its size.
@@ -3613,7 +3606,7 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         break;
       }
       case NonSemanticShaderDebugInfoDebugTypeCooperativeMatrixKHR: {
-        CHECK_NSDI_MIN_VERSION(NonSemanticShaderDebugInfoVersion);
+        CHECK_NSDI_MIN_VERSION(101);
         CHECK_DEBUG_OPERAND("Component Type", CommonDebugInfoDebugTypeBasic, 5);
         // Scope, Rows, Columns, and Use may be OpSpecConstant when the
         // cooperative matrix type uses specialization constants.
@@ -3810,7 +3803,8 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         break;
       }
       case CommonDebugInfoDebugTypeVector: {
-        auto validate_base_type = ValidateOperandBaseType(_, inst, 5);
+        auto validate_base_type =
+            ValidateOperandDebugType(_, "Base Type", inst, 5, false);
         if (validate_base_type != SPV_SUCCESS) return validate_base_type;
 
         CHECK_CONST_UINT_OPERAND("Component Count", 6);
@@ -3899,7 +3893,8 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
       }
       case CommonDebugInfoDebugTypedef: {
         CHECK_OPERAND("Name", spv::Op::OpString, 5);
-        auto validate_base_type = ValidateOperandBaseType(_, inst, 6);
+        auto validate_base_type =
+            ValidateOperandDebugType(_, "Base Type", inst, 6, false);
         if (validate_base_type != SPV_SUCCESS) return validate_base_type;
         CHECK_DEBUG_OPERAND("Source", CommonDebugInfoDebugSource, 7);
         CHECK_CONST_UINT_OPERAND("Line", 8);
@@ -4490,7 +4485,8 @@ spv_result_t ValidateExtInst(ValidationState_t& _, const Instruction* inst) {
   // using the IEEE 754 encoding, so they don't support BFloat16 or FP8 types.
   if (ext_inst_type == SPV_EXT_INST_TYPE_GLSL_STD_450 ||
       ext_inst_type == SPV_EXT_INST_TYPE_OPENCL_STD) {
-    if (spv_result_t result = ValidateExtInstFloatEncoding(_, inst))
+    if (spv_result_t result =
+            ValidateExtInstFloatEncoding(_, inst, ext_inst_type))
       return result;
   }
 

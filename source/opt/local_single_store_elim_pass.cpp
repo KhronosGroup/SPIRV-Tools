@@ -19,6 +19,7 @@
 #include "source/opt/local_single_store_elim_pass.h"
 
 #include "source/cfa.h"
+#include "source/opt/debug_info_manager.h"
 #include "source/util/string_utils.h"
 
 namespace spvtools {
@@ -29,6 +30,7 @@ constexpr uint32_t kVariableInitIdInIdx = 1;
 }  // namespace
 
 bool LocalSingleStoreElimPass::LocalSingleStoreElim(Function* func) {
+  if (func->IsDeclaration()) return false;
   bool modified = false;
 
   // Check all function scope variables in |func|.
@@ -92,6 +94,7 @@ void LocalSingleStoreElimPass::InitExtensionAllowList() {
       "SPV_AMD_shader_explicit_vertex_parameter",
       "SPV_AMD_shader_trinary_minmax",
       "SPV_AMD_gcn_shader",
+      "SPV_KHR_float_controls",
       "SPV_KHR_shader_ballot",
       "SPV_AMD_shader_ballot",
       "SPV_AMD_gpu_shader_half_float",
@@ -151,6 +154,7 @@ void LocalSingleStoreElimPass::InitExtensionAllowList() {
       "SPV_KHR_compute_shader_derivatives",
       "SPV_NV_cooperative_matrix",
       "SPV_KHR_cooperative_matrix",
+      "SPV_EXT_cooperative_vector",
       "SPV_KHR_ray_tracing_position_fetch",
       "SPV_AMDX_shader_enqueue",
       "SPV_KHR_fragment_shading_rate",

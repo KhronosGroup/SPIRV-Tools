@@ -108,7 +108,7 @@ spv::StorageClass GetStorageClass(const Instruction& inst) {
       return spv::StorageClass(inst.word(3));
     }
     case spv::Op::OpUntypedVariableKHR: {
-      return spv::StorageClass(inst.word(4));
+      return spv::StorageClass(inst.word(3));
     }
     case spv::Op::OpGenericCastToPtrExplicit: {
       return spv::StorageClass(inst.word(4));
@@ -207,6 +207,7 @@ bool IsExecutionModelValidForRtBuiltIn(spv::BuiltIn builtin,
         return true;
       }
       break;
+    case spv::BuiltIn::HitInstanceLevelAMDX:
     case spv::BuiltIn::InstanceCustomIndexKHR:
     case spv::BuiltIn::InstanceId:
     case spv::BuiltIn::RayGeometryIndexKHR:
@@ -773,6 +774,10 @@ class BuiltInsValidator {
   bool IsBulitinInEntryPoint(const Instruction& inst, uint32_t entry_point) {
     auto get_underlying_type_id = [&](const Instruction* ifx_var) {
       auto pointer_type_inst = _.FindDef(ifx_var->type_id());
+      // Untyped pointers have no pointee type.
+      if (pointer_type_inst->opcode() != spv::Op::OpTypePointer) {
+        return uint32_t(0);
+      }
       auto type_inst = _.FindDef(pointer_type_inst->GetOperandAs<uint32_t>(2));
       while (type_inst->opcode() == spv::Op::OpTypeArray) {
         type_inst = _.FindDef(type_inst->GetOperandAs<uint32_t>(1));
@@ -803,6 +808,10 @@ class BuiltInsValidator {
       std::map<uint32_t, uint32_t>& entry_point_interface_id) {
     auto get_underlying_type_id = [&](const Instruction* ifx_var) {
       auto pointer_type_inst = _.FindDef(ifx_var->type_id());
+      // Untyped pointers have no pointee type.
+      if (pointer_type_inst->opcode() != spv::Op::OpTypePointer) {
+        return uint32_t(0);
+      }
       auto type_inst = _.FindDef(pointer_type_inst->GetOperandAs<uint32_t>(2));
       while (type_inst->opcode() == spv::Op::OpTypeArray) {
         type_inst = _.FindDef(type_inst->GetOperandAs<uint32_t>(1));
@@ -3990,7 +3999,7 @@ spv_result_t BuiltInsValidator::ValidateWorkgroupSizeAtDefinition(
       bool static_z = _.EvalConstantValUint64(inst.word(5), &z_size);
       if (static_x && static_y && static_z) {
         const uint64_t product_size = x_size * y_size * z_size;
-        if (product_size == 0) {
+        if (x_size == 0 || y_size == 0 || z_size == 0) {
           return _.diag(SPV_ERROR_INVALID_DATA, &inst)
                  << "WorkgroupSize decorations must not have a static "
                     "product of zero (X = "
@@ -4546,6 +4555,18 @@ spv_result_t BuiltInsValidator::ValidateFragStencilRefAtReference(
                                    referenced_from_inst, execution_model);
       }
     }
+
+    for (const uint32_t entry_point : *entry_points_) {
+      const auto* modes = _.GetExecutionModes(entry_point);
+      if (!modes || !modes->count(spv::ExecutionMode::StencilRefReplacingEXT)) {
+        return _.diag(SPV_ERROR_INVALID_DATA, &referenced_from_inst)
+               << spvLogStringForEnv(_.context()->target_env)
+               << " spec requires StencilRefReplacingEXT execution mode to be "
+                  "declared when using BuiltIn FragStencilRefEXT. "
+               << GetReferenceDesc(decoration, built_in_inst, referenced_inst,
+                                   referenced_from_inst);
+      }
+    }
   }
 
   if (function_id_ == 0) {
@@ -4851,6 +4872,7 @@ spv_result_t BuiltInsValidator::ValidateRayTracingBuiltinsAtDefinition(
         }
         break;
       case spv::BuiltIn::HitKindKHR:
+      case spv::BuiltIn::HitInstanceLevelAMDX:
       case spv::BuiltIn::InstanceCustomIndexKHR:
       case spv::BuiltIn::InstanceId:
       case spv::BuiltIn::RayGeometryIndexKHR:
@@ -5411,6 +5433,7 @@ spv_result_t BuiltInsValidator::ValidateSingleBuiltInAtDefinitionVulkan(
     case spv::BuiltIn::ObjectRayDirectionKHR:   // alias ObjectRayDirectionNV
     case spv::BuiltIn::RayTminKHR:              // alias RayTminNV
     case spv::BuiltIn::RayTmaxKHR:              // alias RayTmaxNV
+    case spv::BuiltIn::HitInstanceLevelAMDX:
     case spv::BuiltIn::InstanceCustomIndexKHR:  // alias InstanceCustomIndexNV
     case spv::BuiltIn::ObjectToWorldKHR:        // alias ObjectToWorldNV
     case spv::BuiltIn::WorldToObjectKHR:        // alias WorldToObjectNV

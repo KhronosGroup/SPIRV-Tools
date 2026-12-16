@@ -179,6 +179,7 @@ std::vector<std::unique_ptr<Type>> GenerateAllTypes() {
   types.emplace_back(new HitObjectNV());
   types.emplace_back(new HitObjectEXT());
   types.emplace_back(new CooperativeVectorNV(f32, 16));
+  types.emplace_back(new CooperativeVectorMatrixEXT(1, 2, 3, 4));
 
   // SPV_AMDX_shader_enqueue
   types.emplace_back(new NodePayloadArrayAMDX(sts32f32));
@@ -217,6 +218,42 @@ TEST(TypeManager, GenerateAllTypesGeneratesAllTypes) {
   }
 
   EXPECT_THAT(generated_types, testing::UnorderedElementsAreArray(all_types));
+}
+
+TEST(TypeManager, CooperativeVectorMatrixEXT) {
+  const std::string text = R"(
+OpCapability Shader
+OpCapability LongVectorEXT
+OpCapability VulkanMemoryModel
+OpCapability CooperativeVectorEXT
+OpExtension "SPV_EXT_long_vector"
+OpExtension "SPV_KHR_vulkan_memory_model"
+OpExtension "SPV_EXT_cooperative_vector"
+OpMemoryModel Logical Vulkan
+%1 = OpTypeInt 32 0
+%2 = OpConstant %1 1
+%3 = OpConstant %1 4
+%4 = OpConstant %1 8
+%5 = OpConstant %1 0
+%6 = OpTypeCooperativeVectorMatrixEXT %2 %3 %4 %5
+)";
+
+  std::unique_ptr<IRContext> context =
+      BuildModule(SPV_ENV_UNIVERSAL_1_6, nullptr, text,
+                  SPV_TEXT_TO_BINARY_OPTION_PRESERVE_NUMERIC_IDS);
+  ASSERT_NE(nullptr, context.get());
+
+  TypeManager manager(nullptr, context.get());
+  const auto* matrix = manager.GetType(6)->AsCooperativeVectorMatrixEXT();
+  ASSERT_NE(nullptr, matrix);
+  EXPECT_EQ(2u, matrix->component_type_id());
+  EXPECT_EQ(3u, matrix->rows_id());
+  EXPECT_EQ(4u, matrix->columns_id());
+  EXPECT_EQ(5u, matrix->use_id());
+  EXPECT_EQ("<2, 3, 4, 5>", matrix->str());
+
+  CooperativeVectorMatrixEXT equivalent(2, 3, 4, 5);
+  EXPECT_EQ(6u, manager.GetTypeInstruction(&equivalent));
 }
 
 TEST(TypeManager, TypeStrings) {
