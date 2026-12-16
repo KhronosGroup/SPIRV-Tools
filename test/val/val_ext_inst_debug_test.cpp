@@ -6342,6 +6342,7 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeVectorIdEXT) {
 %comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
 %float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
 %vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %u32_4
+%signed_vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %s32_3
 )";
 
   CompileSuccessfully(GenerateShaderCodeForDebugInfo(
@@ -6361,7 +6362,9 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeVectorIdEXTWithSpecConst) {
 %comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
 %float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
 %spec_count = OpSpecConstant %u32 4
+%signed_spec_count = OpSpecConstant %s32 4
 %vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %spec_count
+%signed_vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %signed_spec_count
 )";
 
   CompileSuccessfully(GenerateShaderCodeForDebugInfo(
@@ -6400,6 +6403,8 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeCooperativeMatrixKHR) {
   const std::string constants = R"(
 %u32_8 = OpConstant %u32 8
 %u32_16 = OpConstant %u32 16
+%s32_8 = OpConstant %s32 8
+%s32_16 = OpConstant %s32 16
 )";
 
   const std::string dbg_inst_header = R"(
@@ -6407,6 +6412,7 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeCooperativeMatrixKHR) {
 %comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
 %float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
 %coopmtx_info = OpExtInst %void %DbgExt DebugTypeCooperativeMatrixKHR %float_info %u32_3 %u32_8 %u32_16 %u32_0
+%signed_coopmtx_info = OpExtInst %void %DbgExt DebugTypeCooperativeMatrixKHR %float_info %s32_3 %s32_8 %s32_16 %s32_0
 )";
 
   CompileSuccessfully(GenerateShaderCodeForDebugInfo(
@@ -6429,7 +6435,12 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeCooperativeMatrixKHRWithSpecConst) {
 %spec_rows = OpSpecConstant %u32 8
 %spec_cols = OpSpecConstant %u32 16
 %spec_use = OpSpecConstant %u32 0
+%signed_spec_scope = OpSpecConstant %s32 3
+%signed_spec_rows = OpSpecConstant %s32 8
+%signed_spec_cols = OpSpecConstant %s32 16
+%signed_spec_use = OpSpecConstant %s32 0
 %coopmtx_info = OpExtInst %void %DbgExt DebugTypeCooperativeMatrixKHR %float_info %spec_scope %spec_rows %spec_cols %spec_use
+%signed_coopmtx_info = OpExtInst %void %DbgExt DebugTypeCooperativeMatrixKHR %float_info %signed_spec_scope %signed_spec_rows %signed_spec_cols %signed_spec_use
 )";
 
   CompileSuccessfully(GenerateShaderCodeForDebugInfo(
@@ -6516,7 +6527,7 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeVectorIdEXTFailComponentCount) {
 %dbg_src = OpExtInst %void %DbgExt DebugSource %src %code
 %comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
 %float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
-%vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %float_info
+%vecid_info = OpExtInst %void %DbgExt DebugTypeVectorIdEXT %float_info %s64_1
 )";
 
   CompileSuccessfully(GenerateShaderCodeForDebugInfo(
@@ -6524,8 +6535,7 @@ TEST_F(ValidateVulkan101DebugInfo, DebugTypeVectorIdEXTFailComponentCount) {
   ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
   EXPECT_THAT(getDiagnosticString(),
               HasSubstr("Component Count must be a result id of a 32-bit "
-                        "unsigned integer constant or specialization "
-                        "constant"));
+                        "integer constant or specialization constant"));
 }
 
 TEST_F(ValidateVulkan100DebugInfo, DebugTypeCooperativeMatrixKHRFailVersion) {
@@ -6608,8 +6618,8 @@ TEST_F(ValidateVulkan101DebugInfo,
       src, constants, dbg_inst_header, "", shader_extension_101, "Vertex"));
   ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
   EXPECT_THAT(getDiagnosticString(),
-              HasSubstr("Scope must be a result id of a 32-bit unsigned "
-                        "integer constant or specialization constant"));
+              HasSubstr("Scope must be a result id of a 32-bit integer "
+                        "constant or specialization constant"));
 }
 
 TEST_F(ValidateVulkan101DebugInfo, DebugTypeBasicFPEncodingFailNotConst) {

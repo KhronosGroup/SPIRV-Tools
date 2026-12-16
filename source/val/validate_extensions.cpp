@@ -238,31 +238,31 @@ spv_result_t ValidateOperandForDebugInfo(ValidationState_t& _,
   return SPV_SUCCESS;
 }
 
-// For NonSemantic.Shader.DebugInfo.100 check that the operand of a debug info
-// instruction |inst| at |word_index| is a result id of a 32-bit integer
-// OpConstant instruction. For OpenCL.DebugInfo.100 the parameter is a literal
-// word so cannot be validated.
 spv_result_t ValidateUint32ConstantOperandForDebugInfo(
     ValidationState_t& _, const std::string& operand_name,
-    const Instruction* inst, uint32_t word_index,
-    bool allow_spec_const = false) {
-  const uint32_t id = inst->word(word_index);
-  if (!IsUint32Constant(_, id)) {
-    if (allow_spec_const) {
-      auto* def = _.FindDef(id);
-      if (def && spvOpcodeIsSpecConstant(def->opcode()) &&
-          IsIntScalar(_, def->type_id(), true, true))
-        return SPV_SUCCESS;
-    }
+    const Instruction* inst, uint32_t word_index) {
+  if (!IsUint32Constant(_, inst->word(word_index))) {
     return _.diag(SPV_ERROR_INVALID_DATA, inst)
            << GetExtInstName(_, inst) << ": expected operand " << operand_name
-           << " must be a result id of "
-           << (allow_spec_const
-                   ? "a 32-bit unsigned integer constant or specialization"
-                     " constant"
-                   : "32-bit unsigned OpConstant");
+           << " must be a result id of 32-bit unsigned OpConstant";
   }
   return SPV_SUCCESS;
+}
+
+spv_result_t ValidateInt32ConstantOrSpecOperandForDebugInfo(
+    ValidationState_t& _, const std::string& operand_name,
+    const Instruction* inst, uint32_t word_index) {
+  const auto* def = _.FindDef(inst->word(word_index));
+  if (def &&
+      (def->opcode() == spv::Op::OpConstant ||
+       spvOpcodeIsSpecConstant(def->opcode())) &&
+      IsIntScalar(_, def->type_id(), true, false)) {
+    return SPV_SUCCESS;
+  }
+  return _.diag(SPV_ERROR_INVALID_DATA, inst)
+         << GetExtInstName(_, inst) << ": expected operand " << operand_name
+         << " must be a result id of a 32-bit integer constant or "
+            "specialization constant";
 }
 
 #define CHECK_OPERAND(NAME, opcode, index)                                   \
@@ -271,6 +271,7 @@ spv_result_t ValidateUint32ConstantOperandForDebugInfo(
     if (result != SPV_SUCCESS) return result;                                \
   } while (0)
 
+// OpenCL.DebugInfo.100 encodes the corresponding operands as literals.
 #define CHECK_CONST_UINT_OPERAND(NAME, index)                            \
   if (vulkanDebugInfo) {                                                 \
     auto result =                                                        \
@@ -278,14 +279,11 @@ spv_result_t ValidateUint32ConstantOperandForDebugInfo(
     if (result != SPV_SUCCESS) return result;                            \
   }
 
-// Like CHECK_CONST_UINT_OPERAND but also allows spec-constants.  Used for
-// NonSemantic.Shader.DebugInfo.101 cooperative type instructions, where
-// dimension operands may be specialization constants.
-#define CHECK_CONST_OR_SPEC_UINT_OPERAND(NAME, index)                          \
-  if (vulkanDebugInfo) {                                                       \
-    auto result =                                                              \
-        ValidateUint32ConstantOperandForDebugInfo(_, NAME, inst, index, true); \
-    if (result != SPV_SUCCESS) return result;                                  \
+#define CHECK_CONST_OR_SPEC_INT_OPERAND(NAME, index)                          \
+  if (vulkanDebugInfo) {                                                      \
+    auto result =                                                             \
+        ValidateInt32ConstantOrSpecOperandForDebugInfo(_, NAME, inst, index); \
+    if (result != SPV_SUCCESS) return result;                                 \
   }
 
 // Checks that the NSDI version for the current instruction is at least |v|.
@@ -3602,7 +3600,7 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         CHECK_DEBUG_OPERAND("Component Type", CommonDebugInfoDebugTypeBasic, 5);
         // Component Count may be OpSpecConstant when the cooperative vector
         // type uses a specialization constant for its size.
-        CHECK_CONST_OR_SPEC_UINT_OPERAND("Component Count", 6);
+        CHECK_CONST_OR_SPEC_INT_OPERAND("Component Count", 6);
         break;
       }
       case NonSemanticShaderDebugInfoDebugTypeCooperativeMatrixKHR: {
@@ -3610,10 +3608,10 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         CHECK_DEBUG_OPERAND("Component Type", CommonDebugInfoDebugTypeBasic, 5);
         // Scope, Rows, Columns, and Use may be OpSpecConstant when the
         // cooperative matrix type uses specialization constants.
-        CHECK_CONST_OR_SPEC_UINT_OPERAND("Scope", 6);
-        CHECK_CONST_OR_SPEC_UINT_OPERAND("Rows", 7);
-        CHECK_CONST_OR_SPEC_UINT_OPERAND("Columns", 8);
-        CHECK_CONST_OR_SPEC_UINT_OPERAND("Use", 9);
+        CHECK_CONST_OR_SPEC_INT_OPERAND("Scope", 6);
+        CHECK_CONST_OR_SPEC_INT_OPERAND("Rows", 7);
+        CHECK_CONST_OR_SPEC_INT_OPERAND("Columns", 8);
+        CHECK_CONST_OR_SPEC_INT_OPERAND("Use", 9);
         break;
       }
       case NonSemanticShaderDebugInfoDebugFunctionDefinition: {
