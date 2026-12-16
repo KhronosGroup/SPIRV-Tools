@@ -124,7 +124,7 @@ uint64_t Constant::GetZeroExtendedValue() const {
   const auto* int_type = type()->AsInteger();
   assert(int_type != nullptr);
   const auto width = int_type->width();
-  assert(width <= 64);
+  assert(width > 0 && width <= 64);
 
   uint64_t value = 0;
   if (const IntConstant* ic = AsIntConstant()) {
@@ -133,6 +133,7 @@ uint64_t Constant::GetZeroExtendedValue() const {
     } else {
       value = ic->GetU64BitValue();
     }
+    value = utils::ZeroExtendValue(value, width);
   } else {
     assert(AsNullConstant() && "Must be an integer constant.");
   }
@@ -143,20 +144,20 @@ int64_t Constant::GetSignExtendedValue() const {
   const auto* int_type = type()->AsInteger();
   assert(int_type != nullptr);
   const auto width = int_type->width();
-  assert(width <= 64);
+  assert(width > 0 && width <= 64);
 
-  int64_t value = 0;
+  uint64_t value = 0;
   if (const IntConstant* ic = AsIntConstant()) {
     if (width <= 32) {
-      // Let the C++ compiler do the sign extension.
-      value = int64_t(ic->GetS32BitValue());
+      value = ic->GetU32BitValue();
     } else {
-      value = ic->GetS64BitValue();
+      value = ic->GetU64BitValue();
     }
+    value = utils::SignExtendValue(value, width);
   } else {
     assert(AsNullConstant() && "Must be an integer constant.");
   }
-  return value;
+  return static_cast<int64_t>(value);
 }
 
 ConstantManager::ConstantManager(IRContext* ctx) : ctx_(ctx) {

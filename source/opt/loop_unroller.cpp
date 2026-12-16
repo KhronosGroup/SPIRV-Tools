@@ -209,6 +209,12 @@ class LoopUnrollerUtilsImpl {
   // Add all blocks_to_add_ to function_ at the |insert_point|.
   void AddBlocksToFunction(const BasicBlock* insert_point);
 
+  // Moves the blocks of |loop| that are laid out after its merge block to just
+  // before the merge block, keeping their relative order. The header must
+  // already be laid out before the merge block, which can only fail when the
+  // merge is unreachable.
+  void MoveLoopBlocksBeforeMerge(Loop* loop);
+
   // Duplicates the |old_loop|, cloning each body and remapping the ids without
   // removing instructions or changing relative structure. Result will be stored
   // in |new_loop|.
@@ -370,6 +376,10 @@ void LoopUnrollerUtilsImpl::Init(Loop* loop) {
   // Blocks are stored in an unordered set of ids in the loop class, we need to
   // create the dominator ordered list.
   ComputeLoopOrderedBlocks(loop);
+
+  // The unrolled copies are inserted in front of the merge block, so every
+  // original loop block has to be laid out before it.
+  MoveLoopBlocksBeforeMerge(loop);
 }
 
 // This function is used to partially unroll the loop when the factor provided
@@ -890,6 +900,17 @@ bool LoopUnrollerUtilsImpl::DuplicateLoop(Loop* old_loop, Loop* new_loop) {
   new_loop->SetLatchBlock(state_.new_latch_block);
   new_loop->SetMergeBlock(new_merge.release());
   return true;
+}
+
+void LoopUnrollerUtilsImpl::MoveLoopBlocksBeforeMerge(Loop* loop) {
+  // The original layout already puts every block before the blocks it
+  // dominates, so keeping the moved blocks in that order is enough.
+  function_.MoveBasicBlocksBefore(
+      loop->GetMergeBlock(), [loop](const BasicBlock* bb) {
+        assert(bb != loop->GetHeaderBlock() &&
+               "Loop header is laid out after its merge block.");
+        return loop->IsInsideLoop(bb);
+      });
 }
 
 // Whenever the utility copies a block it stores it in a temporary buffer, this
