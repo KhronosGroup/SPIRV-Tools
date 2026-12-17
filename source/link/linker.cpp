@@ -853,6 +853,9 @@ spv_result_t Link(const Context& context, const uint32_t* const* binaries,
     return DiagnosticStream(position, consumer, "", SPV_ERROR_INVALID_BINARY)
            << "No modules were given.";
 
+  SpirvTools tools(c_context->target_env);
+  tools.SetMessageConsumer(consumer);
+
   std::vector<std::unique_ptr<IRContext>> ir_contexts;
   std::vector<Module*> modules;
   modules.reserve(num_binaries);
@@ -868,6 +871,15 @@ spv_result_t Link(const Context& context, const uint32_t* const* binaries,
       position.index = 4u;
       return DiagnosticStream(position, consumer, "", SPV_ERROR_INVALID_BINARY)
              << "Schema is non-zero for module " << i + 1 << ".";
+    }
+
+    // The linking phases below assume valid inputs; rejecting invalid modules
+    // here keeps them from having to guard against malformed SPIR-V.
+    if (!options.GetSkipValidation() &&
+        !tools.Validate(binaries[i], binary_sizes[i])) {
+      return DiagnosticStream(position, consumer, "", SPV_ERROR_INVALID_BINARY)
+             << "Module " << i + 1 << " out of " << num_binaries
+             << " failed to validate.";
     }
 
     std::unique_ptr<IRContext> ir_context = BuildModule(

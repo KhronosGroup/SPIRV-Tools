@@ -56,6 +56,8 @@ Options (in lexicographical order):
                Link the binaries into a library, keeping all exported symbols.
   -h, --help
                Print this help.
+  --skip-validation
+               Will not validate the input modules before linking them.
   --target-env <env>
                Set the environment used for interpreting the inputs. Without
                this option the environment defaults to spv1.6. <env> must be
@@ -97,6 +99,7 @@ FLAG_LONG_bool(   verify_ids,             /* default_value= */ false,           
 FLAG_LONG_bool(   create_library,         /* default_value= */ false,               /* required= */ false);
 FLAG_LONG_bool(   allow_partial_linkage,  /* default_value= */ false,               /* required= */ false);
 FLAG_LONG_bool(   allow_pointer_mismatch, /* default_value= */ false,               /* required= */ false);
+FLAG_LONG_bool(   skip_validation,        /* default_value= */ false,               /* required= */ false);
 FLAG_SHORT_string(o,                      /* default_value= */ "",                  /* required= */ false);
 FLAG_LONG_string( target_env,             /* default_value= */ kDefaultEnvironment, /* required= */ false);
 FLAG_LONG_string( fnvar_targets,          /* default_value= */ "",                  /* required= */ false);
@@ -147,6 +150,7 @@ int main(int, const char* argv[]) {
   options.SetCreateLibrary(flags::create_library.value());
   options.SetVerifyIds(flags::verify_ids.value());
   options.SetUseHighestVersion(flags::use_highest_version.value());
+  options.SetSkipValidation(flags::skip_validation.value());
 
   if (inFiles.empty()) {
     fprintf(stderr, "error: No input file specified\n");
