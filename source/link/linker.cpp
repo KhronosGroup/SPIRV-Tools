@@ -787,10 +787,13 @@ spv_result_t FixFunctionCallTypes(opt::IRContext& context,
           });
       if (linking == linkings.end()) return;
 
+      const auto& parameter_ids = linking->exported_symbol.parameter_ids;
       auto builder = InstructionBuilder(&context, inst);
-      for (uint32_t i = 1; i < inst->NumInOperands(); ++i) {
-        auto exported_func_param =
-            def_use_mgr->GetDef(linking->exported_symbol.parameter_ids[i - 1]);
+      // An invalid module may pass more arguments than the exported function
+      // has parameters, so stop once the parameters are exhausted.
+      for (uint32_t i = 1;
+           i < inst->NumInOperands() && i <= parameter_ids.size(); ++i) {
+        auto exported_func_param = def_use_mgr->GetDef(parameter_ids[i - 1]);
         const Type* target_type =
             type_manager->GetType(exported_func_param->type_id());
         if (target_type->kind() != Type::kPointer) continue;
