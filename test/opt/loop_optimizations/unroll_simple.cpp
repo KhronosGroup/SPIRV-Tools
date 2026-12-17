@@ -4219,6 +4219,126 @@ TEST_F(PassClassTest, PartiallyUnrollLoopWithSelectionMergeInConditionBlock) {
       checks + kConditionWithSelectionMergeShader, true);
 }
 
+// The condition block is the header of a selection construct whose merge
+// block is not the next block. %body only branches to the merge block, so the
+// OpSelectionMerge can be removed when the condition is folded.
+TEST_F(PassClassTest, FullyUnrollLoopWithLongerSelectionInConditionBlock) {
+  const std::string text = R"(
+; CHECK: OpFunction
+; CHECK-NOT: OpLoopMerge
+; CHECK-NOT: OpSelectionMerge
+; CHECK: OpReturn
+; CHECK-NEXT: OpFunctionEnd
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+       %void = OpTypeVoid
+    %fn_void = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+       %bool = OpTypeBool
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_4 = OpConstant %uint 4
+       %true = OpConstantTrue %bool
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %uint %uint_0 %entry %next %continue
+               OpLoopMerge %merge %continue Unroll
+               OpBranch %cond_block
+ %cond_block = OpLabel
+       %cond = OpULessThan %bool %i %uint_4
+               OpSelectionMerge %sel_merge None
+               OpBranchConditional %cond %body %merge
+       %body = OpLabel
+       %next = OpIAdd %uint %i %uint_1
+               OpBranch %work
+       %work = OpLabel
+               OpBranch %sel_merge
+  %sel_merge = OpLabel
+               OpBranch %continue
+   %continue = OpLabel
+               OpBranch %header
+      %merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+  SinglePassRunAndMatch<LoopUnroller>(text, true);
+}
+
+// The condition block is the header of a selection construct, and %body
+// breaks out of that selection to its merge block. That conditional branch is
+// only valid while the OpSelectionMerge in the condition block exists, so the
+// loop must not be unrolled.
+constexpr char kConditionWithSelectionBreakShader[] = R"(
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+       %void = OpTypeVoid
+    %fn_void = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+       %bool = OpTypeBool
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_4 = OpConstant %uint 4
+       %true = OpConstantTrue %bool
+       %main = OpFunction %void None %fn_void
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %uint %uint_0 %entry %next %continue
+               OpLoopMerge %merge %continue Unroll
+               OpBranch %cond_block
+ %cond_block = OpLabel
+       %cond = OpULessThan %bool %i %uint_4
+               OpSelectionMerge %sel_merge None
+               OpBranchConditional %cond %body %merge
+       %body = OpLabel
+               OpBranchConditional %true %work %sel_merge
+       %work = OpLabel
+               OpBranch %sel_merge
+  %sel_merge = OpLabel
+       %next = OpIAdd %uint %i %uint_1
+               OpBranch %continue
+   %continue = OpLabel
+               OpBranch %header
+      %merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+TEST_F(PassClassTest, DoNotFullyUnrollLoopWithBreakToConditionSelectionMerge) {
+  const std::string checks = R"(
+; CHECK: OpLoopMerge {{%\w+}} {{%\w+}} Unroll
+; CHECK: OpSelectionMerge [[sel_merge:%\w+]] None
+; CHECK-NEXT: OpBranchConditional {{%\w+}} [[body:%\w+]] {{%\w+}}
+; CHECK-NEXT: [[body]] = OpLabel
+; CHECK-NEXT: OpBranchConditional %true {{%\w+}} [[sel_merge]]
+; CHECK-NOT: OpSelectionMerge
+; CHECK-NOT: OpLoopMerge
+)";
+  SinglePassRunAndMatch<LoopUnroller>(
+      checks + kConditionWithSelectionBreakShader, true);
+}
+
+TEST_F(PassClassTest,
+       DoNotPartiallyUnrollLoopWithBreakToConditionSelectionMerge) {
+  const std::string checks = R"(
+; CHECK: OpLoopMerge {{%\w+}} {{%\w+}} Unroll
+; CHECK: OpSelectionMerge [[sel_merge:%\w+]] None
+; CHECK-NEXT: OpBranchConditional {{%\w+}} [[body:%\w+]] {{%\w+}}
+; CHECK-NEXT: [[body]] = OpLabel
+; CHECK-NEXT: OpBranchConditional %true {{%\w+}} [[sel_merge]]
+; CHECK-NOT: OpSelectionMerge
+; CHECK-NOT: OpLoopMerge
+)";
+  SinglePassRunAndMatch<PartialUnrollerTestPass<2>>(
+      checks + kConditionWithSelectionBreakShader, true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
