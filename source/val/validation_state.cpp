@@ -2093,6 +2093,14 @@ std::tuple<bool, bool, uint32_t> ValidationState_t::EvalInt32IfConst(
     return std::make_tuple(true, false, 0);
   }
 
+  // Only OpConstant has a literal value in word 3. The other constant opcodes
+  // can be shorter than four words, and operands that may forward reference
+  // their definition (an OpExecutionModeId extra operand, a decoration
+  // parameter) get here before the constant itself has been validated.
+  if (inst->opcode() != spv::Op::OpConstant) {
+    return std::make_tuple(true, false, 0);
+  }
+
   assert(inst->words().size() == 4);
   return std::make_tuple(true, true, inst->word(3));
 }
