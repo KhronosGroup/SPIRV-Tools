@@ -1906,6 +1906,67 @@ TEST_F(LocalSSAElimTest, VariablePointerTest2) {
   SinglePassRunAndMatch<SSARewritePass>(text, false);
 }
 
+TEST_F(LocalSSAElimTest, TrivialPhiDoesNotOverwriteLaterStore) {
+  // The load after the inner loop uses a trivial phi for %k. When the
+  // back edge is resolved, the store of 1 must still reach %continue.
+  const std::string text = R"(
+; CHECK: [[outer:%\w+]] = OpPhi %int %int_0 {{%\w+}} [[next:%\w+]]
+; CHECK: OpCopyObject %int %int_0
+; CHECK: [[next]] = OpPhi %int [[outer]] {{%\w+}} %int_1
+; CHECK: OpCopyObject %int [[outer]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+       %true = OpConstantTrue %bool
+      %false = OpConstantFalse %bool
+        %int = OpTypeInt 32 1
+        %ptr = OpTypePointer Function %int
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+          %k = OpVariable %ptr Function
+               OpStore %k %int_0
+               OpBranch %outer
+      %outer = OpLabel
+        %run = OpPhi %bool %true %entry %false %continue
+               OpLoopMerge %exit %continue None
+               OpBranchConditional %run %body %exit
+       %body = OpLabel
+               OpSelectionMerge %join None
+               OpBranchConditional %false %skip %set
+       %skip = OpLabel
+               OpBranchConditional %false %continue %exit
+        %set = OpLabel
+               OpStore %k %int_0
+               OpBranch %inner
+      %inner = OpLabel
+               OpLoopMerge %after %back None
+               OpBranchConditional %false %back %after
+       %back = OpLabel
+               OpBranch %inner
+      %after = OpLabel
+        %old = OpLoad %int %k
+       %copy = OpCopyObject %int %old
+               OpStore %k %int_1
+               OpBranch %join
+       %join = OpLabel
+               OpBranch %continue
+   %continue = OpLabel
+               OpBranch %outer
+       %exit = OpLabel
+     %result = OpLoad %int %k
+     %output = OpCopyObject %int %result
+               OpReturn
+               OpFunctionEnd
+  )";
+  SinglePassRunAndMatch<SSARewritePass>(text, true);
+}
+
 TEST_F(LocalSSAElimTest, ChainedTrivialPhis) {
   // Check that the copy object get the undef value implicitly assigned in the
   // entry block.
