@@ -15,10 +15,10 @@
 #ifndef SOURCE_OPT_SSA_REWRITE_PASS_H_
 #define SOURCE_OPT_SSA_REWRITE_PASS_H_
 
+#include <cstddef>
 #include <queue>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -130,8 +130,7 @@ class SSARewriter {
   // replacement table (|load_replacement_).  Returns true if successful.
   bool GenerateSSAReplacements(BasicBlock* bb);
 
-  // Seals block |bb|.  Sealing a basic block means |bb| and all its
-  // predecessors of |bb| have been scanned for loads/stores.
+  // Seals |bb| after scanning its loads and stores.
   void SealBlock(BasicBlock* bb);
 
   // Returns true if |bb| has been sealed.
@@ -285,8 +284,16 @@ class SSARewriter {
   // is done to replace all uses of the original load ID with the value ID.
   std::unordered_map<uint32_t, uint32_t> load_replacement_;
 
-  // Set of blocks that have been sealed already.
-  std::unordered_set<BasicBlock*> sealed_blocks_;
+  // Variables not yet stored when the block was sealed have the same
+  // reaching definition as at |origin|.
+  struct SealedBlock {
+    size_t index;
+    BasicBlock* origin;
+  };
+  std::unordered_map<BasicBlock*, SealedBlock> sealed_blocks_;
+
+  // Index of the first block to store each variable in reverse postorder.
+  std::unordered_map<uint32_t, size_t> first_store_;
 
   // Memory pass requesting the SSA rewriter.
   MemPass* pass_;
