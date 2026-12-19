@@ -77,7 +77,7 @@ vars = {
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
   're2_revision': 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
-  'spirv_headers_revision': '7944ae8122329d77f6618b5984bd95335828eb1a',
+  'spirv_headers_revision': 'ce4f29cd5a7b810166292fcf2bb0f7fb9918c60e',
   'mimalloc_revision': 'a959ed113802407dfc01bc6a53a5a60fc6ec6f54',
 
   # SPIRV-Tools standalone GN-only dependencies
