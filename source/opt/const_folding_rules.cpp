@@ -2318,6 +2318,101 @@ const analysis::Constant* FoldLdexp(const analysis::Type* result_type,
   return nullptr;
 }
 
+// The interface for a function that computes a GLSL.std.450 geometric
+// instruction on whole operands.  Each entry of |args| holds the components of
+// one operand (a scalar has one), and the returned vector holds the components
+// of the result.
+using GeometricFunction =
+    std::vector<double> (*)(const std::vector<std::vector<double>>& args);
+
+// Returns the components of |c|, a float scalar or vector, as doubles.
+std::vector<double> GetFloatComponents(const analysis::Constant* c,
+                                       analysis::ConstantManager* const_mgr) {
+  std::vector<double> values;
+  if (c->type()->AsVector()) {
+    for (const analysis::Constant* component :
+         c->GetVectorComponents(const_mgr)) {
+      values.push_back(component->GetValueAsDouble());
+    }
+  } else {
+    values.push_back(c->GetValueAsDouble());
+  }
+  return values;
+}
+
+double DotProduct(const std::vector<double>& a, const std::vector<double>& b) {
+  double sum = 0.0;
+  for (size_t i = 0; i < a.size(); ++i) sum += a[i] * b[i];
+  return sum;
+}
+
+// Returns a |ConstantFoldingRule| that folds a GLSL.std.450 geometric
+// instruction with |num_args| float scalar or vector operands using |fn|.
+// Only 32- and 64-bit floats are folded.  Does not fold when an operand or a
+// result component is not finite, so a zero length Normalize or a result that
+// overflows the type is left alone.
+ConstantFoldingRule FoldGeometricOp(uint32_t num_args, GeometricFunction fn) {
+  return [num_args, fn](IRContext* context, Instruction* inst,
+                        const std::vector<const analysis::Constant*>& constants)
+             -> const analysis::Constant* {
+    assert(inst->opcode() == spv::Op::OpExtInst &&
+           "Expecting an extended instruction.");
+    assert(constants.size() == num_args + 1);
+    if (!inst->IsFloatingPointFoldingAllowed()) {
+      return nullptr;
+    }
+
+    analysis::ConstantManager* const_mgr = context->get_constant_mgr();
+    analysis::TypeManager* type_mgr = context->get_type_mgr();
+    const analysis::Type* result_type = type_mgr->GetType(inst->type_id());
+    const analysis::Vector* vector_type = result_type->AsVector();
+    const analysis::Float* float_type =
+        vector_type ? vector_type->element_type()->AsFloat()
+                    : result_type->AsFloat();
+    if (float_type == nullptr ||
+        (float_type->width() != 32 && float_type->width() != 64)) {
+      return nullptr;
+    }
+
+    std::vector<std::vector<double>> args;
+    for (uint32_t i = 1; i <= num_args; ++i) {
+      if (constants[i] == nullptr) return nullptr;
+      args.push_back(GetFloatComponents(constants[i], const_mgr));
+      for (double value : args.back()) {
+        if (!std::isfinite(value)) return nullptr;
+      }
+    }
+
+    std::vector<double> values = fn(args);
+    std::vector<const analysis::Constant*> components;
+    for (double value : values) {
+      std::vector<uint32_t> words;
+      if (float_type->width() == 32) {
+        float f = static_cast<float>(value);
+        if (!std::isfinite(f)) return nullptr;
+        words = utils::FloatProxy<float>(f).GetWords();
+      } else {
+        if (!std::isfinite(value)) return nullptr;
+        words = utils::FloatProxy<double>(value).GetWords();
+      }
+      components.push_back(const_mgr->GetConstant(float_type, words));
+    }
+
+    if (vector_type == nullptr) {
+      assert(components.size() == 1);
+      return components[0];
+    }
+    assert(components.size() == vector_type->element_count());
+    std::vector<uint32_t> ids;
+    for (const analysis::Constant* component : components) {
+      Instruction* def = const_mgr->GetDefiningInstruction(component);
+      if (def == nullptr) return nullptr;
+      ids.push_back(def->result_id());
+    }
+    return const_mgr->GetConstant(vector_type, ids);
+  };
+}
+
 // A scalar folding rule that folds OpSConvert.
 const analysis::Constant* FoldScalarSConvert(
     const analysis::Type* result_type, const analysis::Constant* a,
@@ -2652,6 +2747,51 @@ void ConstantFoldingRules::AddFoldingRules() {
         })));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Ldexp}].push_back(
         FoldFPBinaryOp(FoldLdexp));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Length}].push_back(
+        FoldGeometricOp(1, [](const std::vector<std::vector<double>>& args) {
+          return std::vector<double>{std::sqrt(DotProduct(args[0], args[0]))};
+        }));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Distance}].push_back(
+        FoldGeometricOp(2, [](const std::vector<std::vector<double>>& args) {
+          std::vector<double> d(args[0].size());
+          for (size_t i = 0; i < d.size(); ++i) d[i] = args[0][i] - args[1][i];
+          return std::vector<double>{std::sqrt(DotProduct(d, d))};
+        }));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Normalize}].push_back(
+        FoldGeometricOp(1, [](const std::vector<std::vector<double>>& args) {
+          // A zero length gives NaN, which the rule refuses to fold.
+          double length = std::sqrt(DotProduct(args[0], args[0]));
+          std::vector<double> r(args[0]);
+          for (double& v : r) v /= length;
+          return r;
+        }));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Cross}].push_back(
+        FoldGeometricOp(2, [](const std::vector<std::vector<double>>& args) {
+          const std::vector<double>& x = args[0];
+          const std::vector<double>& y = args[1];
+          return std::vector<double>{x[1] * y[2] - y[1] * x[2],
+                                     x[2] * y[0] - y[2] * x[0],
+                                     x[0] * y[1] - y[0] * x[1]};
+        }));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450Reflect}].push_back(
+        FoldGeometricOp(2, [](const std::vector<std::vector<double>>& args) {
+          // I - 2 * dot(N, I) * N
+          const std::vector<double>& i = args[0];
+          const std::vector<double>& n = args[1];
+          double d = 2.0 * DotProduct(n, i);
+          std::vector<double> r(i.size());
+          for (size_t k = 0; k < r.size(); ++k) r[k] = i[k] - d * n[k];
+          return r;
+        }));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FaceForward}].push_back(
+        FoldGeometricOp(3, [](const std::vector<std::vector<double>>& args) {
+          // dot(Nref, I) < 0 ? N : -N
+          std::vector<double> r(args[0]);
+          if (!(DotProduct(args[2], args[1]) < 0.0)) {
+            for (double& v : r) v = -v;
+          }
+          return r;
+        }));
     ext_rules_[{ext_inst_glslstd450_id, GLSLstd450FindILsb}].push_back(
         FoldUnaryOp(
             FoldUnaryIntegerOperation<Unsigned>([](uint64_t a) -> uint64_t {

@@ -2319,6 +2319,72 @@ INSTANTIATE_TEST_SUITE_P(GlslLdexpFoldingTest, FloatVectorInstructionFoldingTest
 ));
 // clang-format on
 
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslGeometricFoldingTest, FloatVectorInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Normalize {3, 4}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%v2float_3_4 = OpConstantComposite %v2float %float_3 %float_4\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 Normalize %v2float_3_4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {0.6f, 0.8f}),
+    // Test case 1: Cross {1, 0, 0} {0, 1, 0}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%v3float = OpTypeVector %float 3\n" +
+            "%v3float_1_0_0 = OpConstantComposite %v3float %float_1 %float_0 %float_0\n" +
+            "%v3float_0_1_0 = OpConstantComposite %v3float %float_0 %float_1 %float_0\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v3float %1 Cross %v3float_1_0_0 %v3float_0_1_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {0.0f, 0.0f, 1.0f}),
+    // Test case 2: Reflect {2, 3} {0, 1}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%v2float_0_1 = OpConstantComposite %v2float %float_0 %float_1\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 Reflect %v2float_2_3 %v2float_0_1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {2.0f, -3.0f}),
+    // Test case 3: FaceForward {2, 3} {2, 3} {2, 3}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 FaceForward %v2float_2_3 %v2float_2_3 %v2float_2_3\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {-2.0f, -3.0f}),
+    // Test case 4: FaceForward {2, 3} {2, 3} {-1, 0}
+    InstructionFoldingCase<std::vector<float>>(
+        Header() + "%v2float_n1_0 = OpConstantComposite %v2float %float_n1 %float_0\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 FaceForward %v2float_2_3 %v2float_2_3 %v2float_n1_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {2.0f, 3.0f})
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslGeometricFoldingTest, DoubleVectorInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Normalize {1, 1, 1, 1}
+    InstructionFoldingCase<std::vector<double>>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v4double %1 Normalize %v4double_1_1_1_1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, {0.5, 0.5, 0.5, 0.5})
+));
+// clang-format on
+
 INSTANTIATE_TEST_SUITE_P(
     RedundantDivVectorFloatTest, FloatVectorInstructionFoldingTest,
     ::testing::Values(
@@ -4202,6 +4268,38 @@ INSTANTIATE_TEST_SUITE_P(GlslRoundEvenLdexpFoldingTest, FloatInstructionFoldingT
 ));
 // clang-format on
 
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslGeometricFoldingTest, FloatInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Length {3, 4}
+    InstructionFoldingCase<float>(
+        Header() + "%v2float_3_4 = OpConstantComposite %v2float %float_3 %float_4\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Length %v2float_3_4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 5.0f),
+    // Test case 1: Length -1
+    InstructionFoldingCase<float>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Length %float_n1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 1.0f),
+    // Test case 2: Distance {3, 4} {0, 0}
+    InstructionFoldingCase<float>(
+        Header() + "%v2float_3_4 = OpConstantComposite %v2float %float_3 %float_4\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Distance %v2float_3_4 %v2float_0_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 5.0f)
+));
+// clang-format on
+
 INSTANTIATE_TEST_SUITE_P(MinMaxZeroFoldingTest, FloatBitsInstructionFoldingTest,
 ::testing::Values(
     // Test case 0: Fold FMin 0.0 -0.0
@@ -4890,6 +4988,28 @@ INSTANTIATE_TEST_SUITE_P(GlslRoundEvenLdexpFoldingTest, DoubleInstructionFolding
             "OpReturn\n" +
             "OpFunctionEnd",
         2, std::ldexp(0.5, 1024))
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslGeometricFoldingTest, DoubleInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Length {1, 1, 1, 1}
+    InstructionFoldingCase<double>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 Length %v4double_1_1_1_1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2.0),
+    // Test case 1: Distance {1, 1, 1, 1} {0, 0, 0, 0}
+    InstructionFoldingCase<double>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %double %1 Distance %v4double_1_1_1_1 %v4double_0_0_0_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 2.0)
 ));
 // clang-format on
 
@@ -6153,6 +6273,46 @@ INSTANTIATE_TEST_SUITE_P(GlslLdexpNoFoldTest, GeneralInstructionFoldingTest,
             "%main = OpFunction %void None %void_func\n" +
             "%main_lab = OpLabel\n" +
             "%2 = OpExtInst %float %1 Ldexp %float_0p5 %ubyte_128\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0)
+));
+// clang-format on
+
+// clang-format off
+INSTANTIATE_TEST_SUITE_P(GlslGeometricNoFoldTest, GeneralInstructionFoldingTest,
+::testing::Values(
+    // Test case 0: Don't fold Normalize of a zero vector
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %v2float %1 Normalize %v2float_0_0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 1: Don't fold Length that overflows float
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%float_3e38 = OpConstant %float 3e38\n" +
+            "%v2float_big = OpConstantComposite %v2float %float_3e38 %float_3e38\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Length %v2float_big\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 2: Don't fold Length of a NaN
+    InstructionFoldingCase<uint32_t>(
+        HeaderWithNaN() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %float %1 Length %float_nan\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        2, 0),
+    // Test case 3: Don't fold Length on half
+    InstructionFoldingCase<uint32_t>(
+        Header() + "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%2 = OpExtInst %half %1 Length %half_0_1\n" +
             "OpReturn\n" +
             "OpFunctionEnd",
         2, 0)
