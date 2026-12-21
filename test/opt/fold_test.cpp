@@ -16849,6 +16849,603 @@ TEST(FoldingTest, SelectVectorScalarConditionSPIRV14) {
   EXPECT_EQ(inst->opcode(), spv::Op::OpSelect);
 }
 
+INSTANTIATE_TEST_SUITE_P(
+    GlslPackNormFoldingTest, IntegerInstructionFoldingTest,
+    ::testing::Values(
+        // PackSnorm4x8: clamping and rounding (-2.0, -1.0, 0.5, 2.0)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_n2 = OpConstant %float -2.0
+              %f_n1 = OpConstant %float -1.0
+              %f_0p5 = OpConstant %float 0.5
+              %f_2 = OpConstant %float 2.0
+              %vec = OpConstantComposite %v4float %f_n2 %f_n1 %f_0p5 %f_2
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x7f408181u),
+        // PackSnorm4x8: negative and positive fractions (-0.5, 0.0, 0.25, -0.25)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_n0p5 = OpConstant %float -0.5
+              %f_0 = OpConstant %float 0.0
+              %f_0p25 = OpConstant %float 0.25
+              %f_n0p25 = OpConstant %float -0.25
+              %vec = OpConstantComposite %v4float %f_n0p5 %f_0 %f_0p25 %f_n0p25
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0xe02000c0u),
+        // PackSnorm4x8: null vector constant
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %null_vec = OpConstantNull %v4float
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %null_vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x00000000u),
+        // PackSnorm4x8: signed 32-bit integer result type
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %int = OpTypeInt 32 1
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_n1 = OpConstant %float -1.0
+              %f_0 = OpConstant %float 0.0
+              %f_1 = OpConstant %float 1.0
+              %vec = OpConstantComposite %v4float %f_n1 %f_0 %f_1 %f_n1
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %int %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x817f0081u),
+        // PackSnorm4x8: +/-inf and -0.0
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_ninf = OpConstant %float -0x1p+128
+              %f_inf = OpConstant %float 0x1p+128
+              %f_n0 = OpConstant %float -0.0
+              %f_0 = OpConstant %float 0.0
+              %vec = OpConstantComposite %v4float %f_ninf %f_inf %f_n0 %f_0
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x00007f81u),
+        // PackUnorm4x8: clamping and rounding (-0.5, 0.0, 0.5, 1.5)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_n0p5 = OpConstant %float -0.5
+              %f_0 = OpConstant %float 0.0
+              %f_0p5 = OpConstant %float 0.5
+              %f_1p5 = OpConstant %float 1.5
+              %vec = OpConstantComposite %v4float %f_n0p5 %f_0 %f_0p5 %f_1p5
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0xff800000u),
+        // PackUnorm4x8: exact fractions (1.0, 0.25, 0.75, 0.0)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_1 = OpConstant %float 1.0
+              %f_0p25 = OpConstant %float 0.25
+              %f_0p75 = OpConstant %float 0.75
+              %f_0 = OpConstant %float 0.0
+              %vec = OpConstantComposite %v4float %f_1 %f_0p25 %f_0p75 %f_0
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x00bf40ffu),
+        // PackUnorm4x8: null vector constant
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %null_vec = OpConstantNull %v4float
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm4x8 %null_vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x00000000u),
+        // PackSnorm2x16: clamping (-1.5, 1.5)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %f_n1p5 = OpConstant %float -1.5
+              %f_1p5 = OpConstant %float 1.5
+              %vec = OpConstantComposite %v2float %f_n1p5 %f_1p5
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm2x16 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0x7fff8001u),
+        // PackSnorm2x16: midpoints (0.5, -0.5)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %f_0p5 = OpConstant %float 0.5
+              %f_n0p5 = OpConstant %float -0.5
+              %vec = OpConstantComposite %v2float %f_0p5 %f_n0p5
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm2x16 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0xc0004000u),
+        // PackUnorm2x16: clamping (-1.0, 2.0)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %f_n1 = OpConstant %float -1.0
+              %f_2 = OpConstant %float 2.0
+              %vec = OpConstantComposite %v2float %f_n1 %f_2
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm2x16 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0xffff0000u),
+        // PackUnorm2x16: midpoint and 1.0 (0.5, 1.0)
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %f_0p5 = OpConstant %float 0.5
+              %f_1 = OpConstant %float 1.0
+              %vec = OpConstantComposite %v2float %f_0p5 %f_1
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm2x16 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0xffff8000u)));
+
+INSTANTIATE_TEST_SUITE_P(
+    GlslUnpackNormFoldingTest, FloatVectorInstructionFoldingTest,
+    ::testing::Values(
+        // UnpackSnorm4x8: 0, -127, -128 (clamped to -1.0), 127
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstant %uint 2139128064
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackSnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {0.0f, -1.0f, -1.0f, 1.0f}),
+        // UnpackSnorm4x8: intermediate signed values (-32, 32, -64, 64)
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstant %uint 1086333152
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackSnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2,
+            {-32.0f / 127.0f, 32.0f / 127.0f, -64.0f / 127.0f, 64.0f / 127.0f}),
+        // UnpackSnorm4x8: signed 32-bit integer operand (-2139062144 == 0x80808080)
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %int = OpTypeInt 32 1
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstant %int -2139062144
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackSnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {-1.0f, -1.0f, -1.0f, -1.0f}),
+        // UnpackSnorm4x8: null integer operand
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstantNull %uint
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackSnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {0.0f, 0.0f, 0.0f, 0.0f}),
+        // UnpackUnorm4x8: (0, 64, 128, 255) == 0xff804000
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstant %uint 4286595072
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackUnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {0.0f, 64.0f / 255.0f, 128.0f / 255.0f, 1.0f}),
+        // UnpackUnorm4x8: null integer operand
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstantNull %uint
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackUnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {0.0f, 0.0f, 0.0f, 0.0f}),
+        // UnpackSnorm2x16: (-32768 clamped to -1.0, 32767) == 0x7fff8000
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %packed = OpConstant %uint 2147450880
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v2float %1 UnpackSnorm2x16 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {-1.0f, 1.0f}),
+        // UnpackSnorm2x16: (16384, -16384) == 0xc0004000
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %packed = OpConstant %uint 3221241856
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v2float %1 UnpackSnorm2x16 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {16384.0f / 32767.0f, -16384.0f / 32767.0f}),
+        // UnpackUnorm2x16: (32768, 65535) == 0xffff8000
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %packed = OpConstant %uint 4294934528
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v2float %1 UnpackUnorm2x16 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {32768.0f / 65535.0f, 1.0f}),
+        // UnpackUnorm2x16: null integer operand
+        InstructionFoldingCase<std::vector<float>>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %packed = OpConstantNull %uint
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v2float %1 UnpackUnorm2x16 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, {0.0f, 0.0f})));
+
+INSTANTIATE_TEST_SUITE_P(
+    GlslPackUnpackNoFoldTest, GeneralInstructionFoldingTest,
+    ::testing::Values(
+        // PackSnorm4x8 with NaN component must not fold
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_nan = OpConstant %float 0x1.8p+128
+              %f_0 = OpConstant %float 0.0
+              %vec = OpConstantComposite %v4float %f_nan %f_0 %f_0 %f_0
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0),
+        // PackUnorm2x16 with NaN component must not fold
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v2float = OpTypeVector %float 2
+              %f_nan = OpConstant %float 0x1.8p+128
+              %f_0 = OpConstant %float 0.0
+              %vec = OpConstantComposite %v2float %f_0 %f_nan
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackUnorm2x16 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0),
+        // PackSnorm4x8 with RoundingModeRTZ must not fold
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              OpCapability RoundingModeRTZ
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %f_0p5 = OpConstant %float 0.5
+              %vec = OpConstantComposite %v4float %f_0p5 %f_0p5 %f_0p5 %f_0p5
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %uint %1 PackSnorm4x8 %vec
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0),
+        // UnpackUnorm4x8 with RoundingModeRTE must not fold
+        InstructionFoldingCase<uint32_t>(
+            R"(
+              OpCapability Shader
+              OpCapability RoundingModeRTE
+              %1 = OpExtInstImport "GLSL.std.450"
+              OpMemoryModel Logical GLSL450
+              OpEntryPoint Fragment %main "main"
+              OpExecutionMode %main OriginUpperLeft
+              %void = OpTypeVoid
+              %void_func = OpTypeFunction %void
+              %uint = OpTypeInt 32 0
+              %float = OpTypeFloat 32
+              %v4float = OpTypeVector %float 4
+              %packed = OpConstant %uint 4286595072
+              %main = OpFunction %void None %void_func
+              %entry = OpLabel
+              %2 = OpExtInst %v4float %1 UnpackUnorm4x8 %packed
+              OpReturn
+              OpFunctionEnd
+            )",
+            2, 0)));
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
