@@ -79,6 +79,7 @@ class LinkerTest : public ::testing::Test {
       if (!tools_.Assemble(bodies[i], binaries.data() + i, assemble_options_))
         return SPV_ERROR_INVALID_TEXT;
 
+    options.SetSkipValidation(skip_validation_);
     return spvtools::Link(context_, binaries, linked_binary, options);
   }
 
@@ -188,6 +189,7 @@ class LinkerTest : public ::testing::Test {
       const spvtest::Binaries& binaries, spvtest::Binary* linked_binary,
       spvtools::LinkerOptions options = spvtools::LinkerOptions()) {
     if (!linked_binary) return SPV_ERROR_INVALID_POINTER;
+    options.SetSkipValidation(skip_validation_);
     return spvtools::Link(context_, binaries, linked_binary, options);
   }
 
@@ -198,6 +200,14 @@ class LinkerTest : public ::testing::Test {
     return tools_.Disassemble(binary, text, disassemble_options_)
                ? SPV_SUCCESS
                : SPV_ERROR_INVALID_BINARY;
+  }
+
+  // Sets whether the input modules are validated before being linked. Most of
+  // the bodies used by these tests are hand-written fragments that were never
+  // meant to validate on their own, and some of them are invalid on purpose,
+  // so validation is off unless a test asks for it.
+  void SetValidateInputs(bool validate_inputs) {
+    skip_validation_ = !validate_inputs;
   }
 
   // Sets the options for the assembler.
@@ -223,6 +233,7 @@ class LinkerTest : public ::testing::Test {
       tools_;  // An instance for calling SPIRV-Tools functionalities.
   uint32_t assemble_options_;
   uint32_t disassemble_options_;
+  bool skip_validation_ = true;
   std::string error_message_;
 };
 
