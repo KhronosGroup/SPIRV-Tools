@@ -4031,6 +4031,17 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         break;
       }
       case CommonDebugInfoDebugTypeInheritance: {
+        // NonSemantic.Shader.DebugInfo has no Child operand, so Parent and the
+        // operands after it sit one word earlier, and its DebugTypeComposite
+        // Tag is an <id> instead of a literal, so the class or struct check
+        // below cannot be applied to it.
+        if (vulkanDebugInfo) {
+          CHECK_DEBUG_OPERAND("Parent", CommonDebugInfoDebugTypeComposite, 5);
+          CHECK_OPERAND("Offset", spv::Op::OpConstant, 6);
+          CHECK_OPERAND("Size", spv::Op::OpConstant, 7);
+          CHECK_CONST_UINT_OPERAND("Flags", 8);
+          break;
+        }
         CHECK_DEBUG_OPERAND("Child", CommonDebugInfoDebugTypeComposite, 5);
         auto* debug_inst = _.FindDef(inst->word(5));
         auto composite_type =
