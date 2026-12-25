@@ -364,8 +364,9 @@ TEST_P(ValidateFunctionCall,
   bool valid_sc =
       std::find(valid_storage_classes.begin(), valid_storage_classes.end(),
                 storage_class) != valid_storage_classes.end();
-  bool validate =
-      storage_class == "StorageBuffer" || storage_class == "UniformConstant";
+  bool validate = storage_class == "StorageBuffer" ||
+                  storage_class == "Workgroup" ||
+                  storage_class == "UniformConstant";
 
   CompileSuccessfully(spirv);
   if (validate) {
@@ -383,6 +384,61 @@ TEST_P(ValidateFunctionCall,
           HasSubstr("Invalid storage class for pointer operand '2[%gep]'"));
     }
   }
+}
+
+// VariablePointersStorageBuffer lets a call take any Workgroup pointer that is
+// not a variable pointer. A variable pointer into Workgroup needs
+// VariablePointers.
+std::string GenerateWorkgroupSelectCall(const std::string& capability) {
+  return R"(
+OpCapability Shader
+OpCapability Linkage
+OpCapability )" +
+         capability + R"(
+OpExtension "SPV_KHR_storage_buffer_storage_class"
+OpExtension "SPV_KHR_variable_pointers"
+OpMemoryModel Logical GLSL450
+%void = OpTypeVoid
+%bool = OpTypeBool
+%int = OpTypeInt 32 0
+%int2 = OpTypeVector %int 2
+%int_0 = OpConstant %int 0
+%int_1 = OpConstant %int 1
+%cond = OpUndef %bool
+%ptr = OpTypePointer Workgroup %int2
+%ptr2 = OpTypePointer Workgroup %int
+%caller_ty = OpTypeFunction %void
+%callee_ty = OpTypeFunction %void %ptr2
+%var = OpVariable %ptr Workgroup
+%caller = OpFunction %void None %caller_ty
+%1 = OpLabel
+%gep0 = OpAccessChain %ptr2 %var %int_0
+%gep1 = OpAccessChain %ptr2 %var %int_1
+%sel = OpSelect %ptr2 %cond %gep0 %gep1
+%call = OpFunctionCall %void %callee %sel
+OpReturn
+OpFunctionEnd
+%callee = OpFunction %void None %callee_ty
+%param = OpFunctionParameter %ptr2
+%2 = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+}
+
+TEST_F(ValidateFunctionCall, WorkgroupVariablePointerStorageBufferOnly) {
+  CompileSuccessfully(
+      GenerateWorkgroupSelectCall("VariablePointersStorageBuffer"));
+  EXPECT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Instruction may only have a logical pointer operand "
+                        "in the StorageBuffer or Workgroup storage classes "
+                        "with appropriate variable pointers capability"));
+}
+
+TEST_F(ValidateFunctionCall, WorkgroupVariablePointer) {
+  CompileSuccessfully(GenerateWorkgroupSelectCall("VariablePointers"));
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions()) << getDiagnosticString();
 }
 
 TEST_P(ValidateFunctionCall, NonMemoryObjectDeclarationVariablePointers) {
