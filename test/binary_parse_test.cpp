@@ -1169,6 +1169,28 @@ INSTANTIATE_TEST_SUITE_P(
              MakeInstruction(spv::Op::OpConstant, {1, 2, 42}),
          }),
          "Type Id 1 is not a scalar numeric type"},
+        // A bit width of 0 would make the literal occupy no words at all.
+        {Concatenate({
+             ExpectedHeaderForBound(3),
+             MakeInstruction(spv::Op::OpTypeInt, {1, 0, 0}),
+             MakeInstruction(spv::Op::OpConstant, {1, 2, 42}),
+         }),
+         "Type Id 1 has an unsupported bit width of 0"},
+        // Rounding this bit width up to a word count overflows 32 bits.
+        {Concatenate({
+             ExpectedHeaderForBound(3),
+             MakeInstruction(spv::Op::OpTypeInt, {1, 0xFFFFFFFF, 0}),
+             MakeInstruction(spv::Op::OpConstant, {1, 2, 42}),
+         }),
+         "Type Id 1 has an unsupported bit width of 4294967295"},
+        // This bit width needs 65537 words, which does not fit in the
+        // num_words field of the parsed operand.
+        {Concatenate({
+             ExpectedHeaderForBound(3),
+             MakeInstruction(spv::Op::OpTypeInt, {1, 2097184, 0}),
+             MakeInstruction(spv::Op::OpConstant, {1, 2, 42}),
+         }),
+         "Type Id 1 has an unsupported bit width of 2097184"},
     }));
 
 // A binary parser diagnostic case generated from an assembly text input.

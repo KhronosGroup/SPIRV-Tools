@@ -905,11 +905,21 @@ spv_result_t Parser::setNumericTypeInfoForType(
                         << " is not a scalar numeric type";
   }
 
+  // The bit width is taken verbatim from an OpTypeInt or OpTypeFloat literal,
+  // which this parser does not validate.  Round up in 64 bits and reject a
+  // width whose word count is zero or does not fit in num_words, so that
+  // num_words always agrees with number_bit_width.
+  const uint64_t num_words = (uint64_t{info.bit_width} + 31) / 32;
+  if (num_words == 0 || num_words > std::numeric_limits<uint16_t>::max()) {
+    return diagnostic() << "Type Id " << type_id
+                        << " has an unsupported bit width of "
+                        << info.bit_width;
+  }
+
   parsed_operand->number_kind = info.type;
   parsed_operand->number_bit_width = info.bit_width;
   parsed_operand->fp_encoding = info.encoding;
-  // Round up the word count.
-  parsed_operand->num_words = static_cast<uint16_t>((info.bit_width + 31) / 32);
+  parsed_operand->num_words = static_cast<uint16_t>(num_words);
   return SPV_SUCCESS;
 }
 
