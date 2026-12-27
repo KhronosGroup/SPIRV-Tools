@@ -57,8 +57,18 @@ void EliminateDeadMembersPass::FindLiveMembers() {
       }
     } else if (inst.opcode() == spv::Op::OpVariable) {
       switch (spv::StorageClass(inst.GetSingleWordInOperand(0))) {
+        // Another shader may use members that this module never accesses.
+        // Keep the complete interface type, including nested structs.
         case spv::StorageClass::Input:
         case spv::StorageClass::Output:
+        case spv::StorageClass::TaskPayloadWorkgroupEXT:
+        case spv::StorageClass::RayPayloadKHR:
+        case spv::StorageClass::IncomingRayPayloadKHR:
+        case spv::StorageClass::CallableDataKHR:
+        case spv::StorageClass::IncomingCallableDataKHR:
+        case spv::StorageClass::HitAttributeKHR:
+        case spv::StorageClass::HitObjectAttributeNV:
+        case spv::StorageClass::HitObjectAttributeEXT:
           MarkPointeeTypeAsFullUsed(inst.type_id());
           break;
         default:

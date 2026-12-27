@@ -1147,6 +1147,109 @@ TEST_F(EliminateDeadMemberTest, DontChangeOutputStructs) {
   EXPECT_EQ(opt::Pass::Status::SuccessWithoutChange, std::get<1>(result));
 }
 
+TEST_F(EliminateDeadMemberTest, KeepNestedTaskPayloadMembers) {
+  // The mesh shader reads just the last member of a tile written by the task
+  // shader. Its position in the tile and the array element size must not
+  // change.
+  const std::string text = R"(
+; CHECK: %Tile = OpTypeStruct %uint %uint %uint
+; CHECK: %Payload = OpTypeStruct %_arr_Tile_uint_2 %uint
+; CHECK: %Scratch = OpTypeStruct %float
+; CHECK: OpAccessChain %_ptr_Private_float {{%\w+}} %uint_0
+OpCapability MeshShadingEXT
+OpExtension "SPV_EXT_mesh_shader"
+OpMemoryModel Logical GLSL450
+OpEntryPoint MeshEXT %main "main" %payload %scratch
+OpExecutionMode %main LocalSize 1 1 1
+OpExecutionMode %main OutputVertices 1
+OpExecutionMode %main OutputPrimitivesEXT 1
+OpExecutionMode %main OutputPoints
+OpName %tile "Tile"
+OpName %payload_t "Payload"
+OpName %scratch_t "Scratch"
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%float = OpTypeFloat 32
+%zero = OpConstant %uint 0
+%one = OpConstant %uint 1
+%two = OpConstant %uint 2
+%tile = OpTypeStruct %uint %uint %uint
+%tiles = OpTypeArray %tile %two
+%payload_t = OpTypeStruct %tiles %uint
+%scratch_t = OpTypeStruct %uint %float
+%p_payload = OpTypePointer TaskPayloadWorkgroupEXT %payload_t
+%p_uint = OpTypePointer TaskPayloadWorkgroupEXT %uint
+%p_scratch = OpTypePointer Private %scratch_t
+%p_float = OpTypePointer Private %float
+%payload = OpVariable %p_payload TaskPayloadWorkgroupEXT
+%scratch = OpVariable %p_scratch Private
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%field = OpAccessChain %p_uint %payload %zero %one %two
+%value = OpLoad %uint %field
+%local = OpAccessChain %p_float %scratch %one
+%converted = OpConvertUToF %float %value
+OpStore %local %converted
+OpSetMeshOutputsEXT %zero %zero
+OpReturn
+OpFunctionEnd
+)";
+  SetTargetEnv(SPV_ENV_VULKAN_1_3);
+  SinglePassRunAndMatch<opt::EliminateDeadMembersPass>(text, true);
+}
+
+TEST_F(EliminateDeadMemberTest, KeepRayInterfaceMembers) {
+  const struct {
+    const char* storage;
+    const char* stage;
+    const char* extra_preamble;
+  } cases[] = {
+      {"RayPayloadKHR", "RayGenerationKHR", ""},
+      {"IncomingRayPayloadKHR", "ClosestHitKHR", ""},
+      {"CallableDataKHR", "RayGenerationKHR", ""},
+      {"IncomingCallableDataKHR", "CallableKHR", ""},
+      {"HitAttributeKHR", "ClosestHitKHR", ""},
+      {"HitObjectAttributeNV", "RayGenerationKHR",
+       "OpCapability ShaderInvocationReorderNV\n"
+       "OpExtension \"SPV_NV_shader_invocation_reorder\""},
+      {"HitObjectAttributeEXT", "RayGenerationKHR",
+       "OpCapability ShaderInvocationReorderEXT\n"
+       "OpExtension \"SPV_EXT_shader_invocation_reorder\""},
+  };
+  SetTargetEnv(SPV_ENV_VULKAN_1_3);
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.storage);
+    std::string text = R"(
+OpCapability RayTracingKHR
+EXTRA_PREAMBLE
+OpExtension "SPV_KHR_ray_tracing"
+OpMemoryModel Logical GLSL450
+OpEntryPoint STAGE %main "main" %payload
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%uint = OpTypeInt 32 0
+%one = OpConstant %uint 1
+%pair = OpTypeStruct %uint %uint
+%p_pair = OpTypePointer STORAGE %pair
+%p_uint = OpTypePointer STORAGE %uint
+%payload = OpVariable %p_pair STORAGE
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%field = OpAccessChain %p_uint %payload %one
+%value = OpLoad %uint %field
+OpReturn
+OpFunctionEnd
+)";
+    opt::FindAndReplace(&text, "EXTRA_PREAMBLE", c.extra_preamble);
+    opt::FindAndReplace(&text, "STAGE", c.stage);
+    opt::FindAndReplace(&text, "STORAGE", c.storage);
+    auto result = SinglePassRunAndDisassemble<opt::EliminateDeadMembersPass>(
+        text, /* skip_nop = */ true, /* do_validation = */ true);
+    EXPECT_EQ(opt::Pass::Status::SuccessWithoutChange, std::get<1>(result));
+  }
+}
+
 TEST_F(EliminateDeadMemberTest, UpdateSpecConstOpExtract) {
   // Test that an extract in an OpSpecConstantOp is correctly updated.
   const std::string text = R"(
