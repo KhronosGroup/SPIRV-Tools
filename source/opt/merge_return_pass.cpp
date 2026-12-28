@@ -1005,8 +1005,12 @@ bool MergeReturnPass::HasNontrivialUnreachableBlocks(Function* function) {
         return true;
       }
     } else if (struct_cfg_analysis->IsMergeBlock(bb.id())) {
-      // |bb| must be an empty block ending with OpUnreachable.
-      if (bb.begin()->opcode() != spv::Op::OpUnreachable) {
+      // |bb| must be an empty block ending with OpUnreachable, or with a branch
+      // if it is in a continue construct, where OpUnreachable is not allowed.
+      spv::Op opcode = bb.begin()->opcode();
+      if (opcode != spv::Op::OpUnreachable &&
+          (opcode != spv::Op::OpBranch ||
+           !struct_cfg_analysis->IsInContinueConstruct(bb.id()))) {
         return true;
       }
     } else {
