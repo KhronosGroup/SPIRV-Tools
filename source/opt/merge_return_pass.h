@@ -173,7 +173,15 @@ class MergeReturnPass : public MemPass {
   //
   // Note this will break the semantics.  To fix this, PredicateBlock will have
   // to be called on the merge block the branch targets.
-  bool ProcessStructuredBlock(BasicBlock* block);
+  //
+  // If the merge block is a loop header, it is split, and the new header is
+  // added to |order|.
+  bool ProcessStructuredBlock(BasicBlock* block, std::list<BasicBlock*>* order);
+
+  // Splits the loop header |header|, and inserts the new loop header into
+  // |order| after |header|.  This way the loop is not missed when traversing
+  // the blocks in |order|. Returns true if successful.
+  bool SplitLoopHeader(BasicBlock* header, std::list<BasicBlock*>* order);
 
   // Creates a variable used to store whether or not the control flow has
   // traversed a block that used to have a return.  A pointer to the instruction
@@ -202,7 +210,11 @@ class MergeReturnPass : public MemPass {
   // Replaces the terminator of |block| with a branch to |target|.  If the
   // terminator was a return, it will first call RecordReturned and
   // RecordReturnValue. Returns true if it succeeds.
-  bool BranchToBlock(BasicBlock* block, uint32_t target);
+  //
+  // If |target| is a loop header, it is split, and the new header is added to
+  // |order|.
+  bool BranchToBlock(BasicBlock* block, uint32_t target,
+                     std::list<BasicBlock*>* order);
 
   // For every basic block that is reachable from |return_block|, extra code is
   // added to jump around any code that should not be executed because the
