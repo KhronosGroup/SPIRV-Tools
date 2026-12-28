@@ -352,6 +352,112 @@ OpFunctionEnd
               HasSubstr("OpenCL.std fabs: doesn't support BFloat16 type."));
 }
 
+struct BFloat16AtomicCase {
+  std::string capability;
+  std::string instruction;
+};
+
+using ValidateBFloat16Atomic = spvtest::ValidateBase<BFloat16AtomicCase>;
+
+std::string GenerateBFloatAtomicCode(const std::string& capabilities,
+                                     const std::string& main_body) {
+  const std::string prefix = R"(
+OpCapability Shader
+OpCapability BFloat16TypeKHR
+OpCapability AtomicFloat16VectorNV
+)" + capabilities + R"(
+OpExtension "SPV_KHR_bfloat16"
+OpExtension "SPV_EXT_shader_atomic_float_add"
+OpExtension "SPV_EXT_shader_atomic_float_min_max"
+OpExtension "SPV_NV_shader_atomic_fp16_vector"
+OpExtension "SPV_INTEL_16bit_atomics"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %var %v2var
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%func = OpTypeFunction %void
+%u32 = OpTypeInt 32 0
+%u0 = OpConstant %u32 0
+%u1 = OpConstant %u32 1
+%bf16 = OpTypeFloat 16 BFloat16KHR
+%bf16_1 = OpConstant %bf16 1
+%ptr = OpTypePointer Workgroup %bf16
+%var = OpVariable %ptr Workgroup
+%v2bf16 = OpTypeVector %bf16 2
+%v2bf16_1 = OpConstantComposite %v2bf16 %bf16_1 %bf16_1
+%v2ptr = OpTypePointer Workgroup %v2bf16
+%v2var = OpVariable %v2ptr Workgroup
+%main = OpFunction %void None %func
+%main_entry = OpLabel
+)";
+
+  const std::string suffix = R"(
+OpReturn
+OpFunctionEnd)";
+
+  return prefix + main_body + suffix;
+}
+
+TEST_P(ValidateBFloat16Atomic, AllowedWithCapability) {
+  CompileSuccessfully(
+      GenerateBFloatAtomicCode("OpCapability " + GetParam().capability,
+                               GetParam().instruction),
+      SPV_ENV_UNIVERSAL_1_6);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_UNIVERSAL_1_6))
+      << getDiagnosticString();
+}
+
+TEST_P(ValidateBFloat16Atomic, RejectedWithoutCapability) {
+  std::string other_capabilities;
+  for (const std::string capability :
+       {"AtomicBFloat16LoadStoreINTEL", "AtomicBFloat16AddINTEL",
+        "AtomicBFloat16MinMaxINTEL"}) {
+    if (capability != GetParam().capability) {
+      other_capabilities += "OpCapability " + capability + "\n";
+    }
+  }
+
+  CompileSuccessfully(
+      GenerateBFloatAtomicCode(other_capabilities, GetParam().instruction),
+      SPV_ENV_UNIVERSAL_1_6);
+  EXPECT_EQ(SPV_ERROR_INVALID_DATA,
+            ValidateInstructions(SPV_ENV_UNIVERSAL_1_6));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("doesn't support BFloat16 type."));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ValidateInvalidType, ValidateBFloat16Atomic,
+    Values(
+        BFloat16AtomicCase{"AtomicBFloat16LoadStoreINTEL",
+                           "%val = OpAtomicLoad %bf16 %var %u1 %u0"},
+        BFloat16AtomicCase{"AtomicBFloat16LoadStoreINTEL",
+                           "OpAtomicStore %var %u1 %u0 %bf16_1"},
+        BFloat16AtomicCase{
+            "AtomicBFloat16LoadStoreINTEL",
+            "%val = OpAtomicExchange %bf16 %var %u1 %u0 %bf16_1"},
+        BFloat16AtomicCase{"AtomicBFloat16AddINTEL",
+                           "%val = OpAtomicFAddEXT %bf16 %var %u1 %u0 %bf16_1"},
+        BFloat16AtomicCase{"AtomicBFloat16MinMaxINTEL",
+                           "%val = OpAtomicFMinEXT %bf16 %var %u1 %u0 %bf16_1"},
+        BFloat16AtomicCase{
+            "AtomicBFloat16MinMaxINTEL",
+            "%val = OpAtomicFMaxEXT %bf16 %var %u1 %u0 %bf16_1"}));
+
+TEST_F(ValidateInvalidType, Bfloat16VectorAtomicRejectedWithCapability) {
+  const std::string body = R"(
+%val = OpAtomicFAddEXT %v2bf16 %v2var %u1 %u0 %v2bf16_1
+)";
+
+  CompileSuccessfully(
+      GenerateBFloatAtomicCode("OpCapability AtomicBFloat16AddINTEL", body),
+      SPV_ENV_UNIVERSAL_1_6);
+  EXPECT_EQ(SPV_ERROR_INVALID_DATA,
+            ValidateInstructions(SPV_ENV_UNIVERSAL_1_6));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("AtomicFAddEXT doesn't support BFloat16 type."));
+}
+
 std::string GenerateFP8Code(const std::string& main_body) {
   const std::string prefix =
       R"(

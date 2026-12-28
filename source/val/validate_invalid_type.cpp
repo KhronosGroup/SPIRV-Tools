@@ -100,6 +100,27 @@ bool IsBfloat16ArithmeticInstruction(spv::Op opcode) {
   }
 }
 
+// Returns true if a capability from SPV_INTEL_16bit_atomics permits the atomic
+// instruction to operate on |type_id|. Only the scalar BFloat16 type qualifies.
+bool IsBfloat16AtomicAllowed(ValidationState_t& _, spv::Op opcode,
+                             uint32_t type_id) {
+  if (!_.IsBfloat16ScalarType(type_id)) return false;
+
+  switch (opcode) {
+    case spv::Op::OpAtomicLoad:
+    case spv::Op::OpAtomicStore:
+    case spv::Op::OpAtomicExchange:
+      return _.HasCapability(spv::Capability::AtomicBFloat16LoadStoreINTEL);
+    case spv::Op::OpAtomicFAddEXT:
+      return _.HasCapability(spv::Capability::AtomicBFloat16AddINTEL);
+    case spv::Op::OpAtomicFMinEXT:
+    case spv::Op::OpAtomicFMaxEXT:
+      return _.HasCapability(spv::Capability::AtomicBFloat16MinMaxINTEL);
+    default:
+      return false;
+  }
+}
+
 spv_result_t CheckInvalidScalarOrCompositeType(ValidationState_t& _,
                                                const Instruction* inst,
                                                uint32_t type_id) {
@@ -108,6 +129,7 @@ spv_result_t CheckInvalidScalarOrCompositeType(ValidationState_t& _,
       _.HasCapability(spv::Capability::BFloat16ArithmeticEXT) &&
       IsBfloat16ArithmeticInstruction(opcode);
   if (!bfloat16_arithmetic_allowed &&
+      !IsBfloat16AtomicAllowed(_, opcode, type_id) &&
       IsBfloat16ScalarOrCompositeType(_, type_id)) {
     return _.diag(SPV_ERROR_INVALID_DATA, inst)
            << spvOpcodeString(opcode) << " doesn't support BFloat16 type.";
@@ -218,7 +240,8 @@ spv_result_t InvalidTypePass(ValidationState_t& _, const Instruction* inst) {
     case spv::Op::OpAtomicStore: {
       uint32_t data_type =
           _.FindDef(inst->GetOperandAs<uint32_t>(3))->type_id();
-      if (_.IsBfloat16VectorType(data_type)) {
+      if (!IsBfloat16AtomicAllowed(_, opcode, data_type) &&
+          _.IsBfloat16Type(data_type)) {
         return _.diag(SPV_ERROR_INVALID_DATA, inst)
                << spvOpcodeString(opcode) << " doesn't support BFloat16 type.";
       }

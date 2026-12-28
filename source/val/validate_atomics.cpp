@@ -274,7 +274,8 @@ spv_result_t AtomicsPass(ValidationState_t& _, const Instruction* inst) {
                        << spvOpcodeString(opcode)
                        << ": float vector atomics require the "
                           "AtomicFloat16VectorNV capability";
-            } else {
+            } else if (!_.IsBfloat16ScalarType(result_type)) {
+              // BFloat16 is checked in InvalidTypePass
               if (!_.HasCapability(spv::Capability::AtomicFloat16AddEXT)) {
                 return _.diag(SPV_ERROR_INVALID_DATA, inst)
                        << spvOpcodeString(opcode)
@@ -306,7 +307,8 @@ spv_result_t AtomicsPass(ValidationState_t& _, const Instruction* inst) {
                        << spvOpcodeString(opcode)
                        << ": float vector atomics require the "
                           "AtomicFloat16VectorNV capability";
-            } else {
+            } else if (!_.IsBfloat16ScalarType(result_type)) {
+              // BFloat16 is checked in InvalidTypePass
               if (!_.HasCapability(spv::Capability::AtomicFloat16MinMaxEXT)) {
                 return _.diag(SPV_ERROR_INVALID_DATA, inst)
                        << spvOpcodeString(opcode)
