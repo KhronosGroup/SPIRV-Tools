@@ -440,29 +440,23 @@ spv_result_t MergeBlockAssert(ValidationState_t& _, uint32_t merge_block) {
 void UpdateContinueConstructExitBlocks(
     Function& function,
     const std::vector<std::pair<uint32_t, uint32_t>>& back_edges) {
-  auto& constructs = function.constructs();
-  // TODO(umar): Think of a faster way to do this
   for (auto& edge : back_edges) {
     uint32_t back_edge_block_id;
     uint32_t loop_header_block_id;
     std::tie(back_edge_block_id, loop_header_block_id) = edge;
-    auto is_this_header = [=](Construct& c) {
-      return c.type() == ConstructType::kLoop &&
-             c.entry_block()->id() == loop_header_block_id;
-    };
 
-    for (auto construct : constructs) {
-      if (is_this_header(construct)) {
-        Construct* continue_construct =
-            construct.corresponding_constructs().back();
-        assert(continue_construct->type() == ConstructType::kContinue);
+    // Back-edges to blocks which are not loop headers are diagnosed later.
+    BasicBlock* loop_header = function.GetBlock(loop_header_block_id).first;
+    if (!loop_header->is_type(kBlockTypeLoop)) continue;
 
-        BasicBlock* back_edge_block;
-        std::tie(back_edge_block, std::ignore) =
-            function.GetBlock(back_edge_block_id);
-        continue_construct->set_exit(back_edge_block);
-      }
-    }
+    Construct* continue_construct =
+        function.FindConstructForEntryBlock(loop_header, ConstructType::kLoop)
+            .corresponding_constructs()
+            .back();
+    assert(continue_construct->type() == ConstructType::kContinue);
+
+    BasicBlock* back_edge_block = function.GetBlock(back_edge_block_id).first;
+    continue_construct->set_exit(back_edge_block);
   }
 }
 
