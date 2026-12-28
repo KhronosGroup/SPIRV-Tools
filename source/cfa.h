@@ -317,14 +317,19 @@ std::vector<BB*> CFA<BB>::TraversalRoots(const std::vector<BB*>& blocks,
   // The set of nodes which have been visited from any of the roots so far.
   std::unordered_set<const BB*> visited;
 
-  auto mark_visited = [&visited](const BB* b) { visited.insert(b); };
-  auto ignore_block = [](const BB*) {};
-  auto no_terminal_blocks = [](const BB*) { return false; };
-
-  auto traverse_from_root = [&mark_visited, &succ_func, &ignore_block,
-                             &no_terminal_blocks](const BB* entry) {
-    DepthFirstTraversal(entry, succ_func, mark_visited, ignore_block,
-                        no_terminal_blocks);
+  // Marks all nodes reachable from |entry| as visited. Nodes which are already
+  // visited are skipped, including ones visited from previous roots, because
+  // everything reachable from them is or will be marked as visited anyway.
+  auto traverse_from_root = [&visited, &succ_func](const BB* entry) {
+    std::vector<const BB*> work_list = {entry};
+    visited.insert(entry);
+    while (!work_list.empty()) {
+      const BB* block = work_list.back();
+      work_list.pop_back();
+      for (const BB* successor : *succ_func(block)) {
+        if (visited.insert(successor).second) work_list.push_back(successor);
+      }
+    }
   };
 
   std::vector<BB*> result;
