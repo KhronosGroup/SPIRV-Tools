@@ -451,6 +451,101 @@ OpFunctionEnd
   SinglePassRunAndCheck<CFGCleanupPass>(before, after, true, true);
 }
 
+TEST_F(CFGCleanupTest, RemoveUsesOfIdsFromRemovedBlocks) {
+  // The pointer |%element| can't be replaced with OpUndef, so the instructions
+  // in the unreachable continue target that depend on it are removed.
+  const std::string text = R"(
+; CHECK-NOT: OpDecorate
+; CHECK: [[undef:%\w+]] = OpUndef %int
+; CHECK: OpLoopMerge [[merge:%\w+]] [[cont:%\w+]] None
+; CHECK-NOT: OpAccessChain
+; CHECK: [[cont]] = OpLabel
+; CHECK-NEXT: OpStore {{%\w+}} %int_0
+; CHECK-NEXT: OpBranch [[latch:%\w+]]
+; CHECK: [[latch]] = OpLabel
+; CHECK-NEXT: OpPhi %int [[undef]] [[cont]]
+; CHECK-NEXT: OpBranch
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+               OpDecorate %sum RelaxedPrecision
+       %void = OpTypeVoid
+        %int = OpTypeInt 32 1
+       %uint = OpTypeInt 32 0
+      %int_0 = OpConstant %int 0
+     %uint_2 = OpConstant %uint 2
+        %arr = OpTypeArray %int %uint_2
+    %ptr_arr = OpTypePointer Function %arr
+    %ptr_int = OpTypePointer Function %int
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+      %array = OpVariable %ptr_arr Function
+        %var = OpVariable %ptr_int Function
+               OpBranch %header
+     %header = OpLabel
+               OpLoopMerge %merge %continue None
+               OpBranch %body
+       %body = OpLabel
+               OpReturn
+       %dead = OpLabel
+    %element = OpAccessChain %ptr_int %array %int_0
+               OpBranch %continue
+   %continue = OpLabel
+      %value = OpLoad %int %element
+        %sum = OpIAdd %int %value %value
+               OpStore %element %sum
+               OpStore %var %int_0
+               OpBranch %latch
+      %latch = OpLabel
+        %phi = OpPhi %int %sum %continue
+               OpBranch %header
+      %merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<CFGCleanupPass>(text, true);
+}
+
+TEST_F(CFGCleanupTest, RemovePhiWithoutPredecessors) {
+  // |%dead| is the only predecessor of the unreachable merge block, which is
+  // kept because the header needs it.
+  const std::string text = R"(
+; CHECK: [[undef:%\w+]] = OpUndef %int
+; CHECK: OpSelectionMerge [[merge:%\w+]] None
+; CHECK: [[merge]] = OpLabel
+; CHECK-NEXT: OpReturnValue [[undef]]
+               OpCapability Shader
+               OpCapability Linkage
+               OpMemoryModel Logical GLSL450
+               OpDecorate %func LinkageAttributes "func" Export
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %true = OpConstantTrue %bool
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %intfn = OpTypeFunction %int
+       %func = OpFunction %int None %intfn
+      %entry = OpLabel
+               OpSelectionMerge %merge None
+               OpBranchConditional %true %then %else
+       %then = OpLabel
+               OpReturnValue %int_0
+       %else = OpLabel
+               OpReturnValue %int_1
+       %dead = OpLabel
+               OpBranch %merge
+      %merge = OpLabel
+        %phi = OpPhi %int %int_1 %dead
+               OpReturnValue %phi
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<CFGCleanupPass>(text, true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
