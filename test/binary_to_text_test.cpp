@@ -490,6 +490,14 @@ INSTANTIATE_TEST_SUITE_P(
                 "OpDecorate %1 HostAccessINTEL ReadWriteINTEL \"readwrite\"\n",
             })));
 
+INSTANTIATE_TEST_SUITE_P(
+    InitModeALTERA, RoundTripInstructionsTest,
+    Combine(::testing::Values(SPV_ENV_UNIVERSAL_1_0),
+            ::testing::ValuesIn(std::vector<std::string>{
+                "OpDecorate %1 InitModeALTERA InitOnDeviceReprogramALTERA\n",
+                "OpDecorate %1 InitModeALTERA InitOnDeviceResetALTERA\n",
+            })));
+
 // clang-format off
 INSTANTIATE_TEST_SUITE_P(
     MatrixMultiplyAccumulateOperands, RoundTripInstructionsTest,
