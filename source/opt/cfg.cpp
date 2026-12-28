@@ -320,21 +320,18 @@ BasicBlock* CFG::SplitLoopHeader(BasicBlock* bb) {
   context->set_instr_block(bb->terminator(), bb);
   label2preds_[new_header->id()].push_back(bb->id());
 
-  // Update the latch to branch to the new header.
-  latch_block->ForEachSuccessorLabel([bb, new_header_id](uint32_t* id) {
-    if (*id == bb->id()) {
-      *id = new_header_id;
-    }
-  });
+  // Update the latch to branch to the new header.  More than one edge can go
+  // from the latch to the header.
+  latch_block->ForEachSuccessorLabel(
+      [bb, latch_block, new_header_id, this](uint32_t* id) {
+        if (*id == bb->id()) {
+          *id = new_header_id;
+          RemoveEdge(latch_block->id(), bb->id());
+          AddEdge(latch_block->id(), new_header_id);
+        }
+      });
   Instruction* latch_branch = latch_block->terminator();
   context->AnalyzeUses(latch_branch);
-  label2preds_[new_header->id()].push_back(latch_block->id());
-
-  auto& block_preds = label2preds_[bb->id()];
-  auto latch_pos =
-      std::find(block_preds.begin(), block_preds.end(), latch_block->id());
-  assert(latch_pos != block_preds.end() && "The cfg was invalid.");
-  block_preds.erase(latch_pos);
 
   // Update the loop descriptors
   if (context->AreAnalysesValid(IRContext::kAnalysisLoopAnalysis)) {

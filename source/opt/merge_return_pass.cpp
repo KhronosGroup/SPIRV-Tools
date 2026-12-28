@@ -171,6 +171,14 @@ bool MergeReturnPass::ProcessStructured(
   // We have not kept the dominator tree up-to-date.
   // Invalidate it at this point to make sure it will be rebuilt.
   context()->RemoveDominatorAnalysis(function);
+
+  // Operands of new OpPhi instructions are in the order of predecessors in the
+  // CFG.  Rebuild the CFG once if blocks were predicated, so they follow the
+  // order of blocks in the function and not the order of the updates.
+  if (!predicated.empty()) {
+    context()->InvalidateAnalyses(IRContext::kAnalysisCFG);
+  }
+
   if (!AddNewPhiNodes()) {
     return false;
   }
@@ -490,7 +498,6 @@ bool MergeReturnPass::BreakFromConstruct(
     std::list<BasicBlock*>* order, Instruction* break_merge_inst) {
   // Make sure the CFG is build here.  If we don't then it becomes very hard
   // to know which new blocks need to be updated.
-  context()->InvalidateAnalyses(IRContext::kAnalysisCFG);
   context()->BuildInvalidAnalyses(IRContext::kAnalysisCFG);
 
   // When predicating, be aware of whether this block is a header block, a
@@ -943,6 +950,13 @@ bool MergeReturnPass::CreateSingleCaseSwitch(BasicBlock* merge_target) {
   if (new_block_id == 0) {
     return false;
   }
+
+  // Forget about the edges leaving |start_block|.  They will leave |old_block|
+  // after the split.
+  if (context()->AreAnalysesValid(IRContext::kAnalysisCFG)) {
+    cfg()->RemoveSuccessorEdges(start_block);
+  }
+
   BasicBlock* old_block =
       start_block->SplitBasicBlock(context(), new_block_id, split_pos);
 

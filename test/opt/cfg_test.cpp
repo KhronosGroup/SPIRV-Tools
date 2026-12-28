@@ -25,6 +25,7 @@ namespace opt {
 namespace {
 
 using ::testing::ContainerEq;
+using ::testing::UnorderedElementsAre;
 
 using CFGTest = PassTest<::testing::Test>;
 
@@ -269,6 +270,44 @@ OpFunctionEnd
       << std::endl;
 
   EXPECT_EQ(optimized_asm, expected_result);
+}
+
+TEST_F(CFGTest, SplitLoopHeaderWithTwoEdgesFromLatch) {
+  const std::string test = R"(
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %2 "main"
+               OpExecutionMode %2 OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+       %true = OpConstantTrue %bool
+          %6 = OpTypeFunction %void
+          %2 = OpFunction %void None %6
+          %7 = OpLabel
+               OpBranch %8
+          %8 = OpLabel
+               OpLoopMerge %10 %9 None
+               OpBranchConditional %true %9 %10
+          %9 = OpLabel
+               OpBranchConditional %true %8 %8
+         %10 = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  std::unique_ptr<IRContext> context =
+      BuildModule(SPV_ENV_UNIVERSAL_1_1, nullptr, test,
+                  SPV_TEXT_TO_BINARY_OPTION_PRESERVE_NUMERIC_IDS);
+  ASSERT_NE(nullptr, context);
+
+  CFG* cfg = context->cfg();
+  EXPECT_THAT(cfg->preds(8), UnorderedElementsAre(7, 9, 9));
+
+  BasicBlock* new_header = cfg->SplitLoopHeader(context->get_instr_block(8));
+  ASSERT_NE(nullptr, new_header);
+
+  EXPECT_THAT(cfg->preds(8), UnorderedElementsAre(7));
+  EXPECT_THAT(cfg->preds(new_header->id()), UnorderedElementsAre(8, 9, 9));
 }
 
 TEST_F(CFGTest, ComputeStructedOrderForLoop) {
