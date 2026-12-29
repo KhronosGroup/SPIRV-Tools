@@ -134,7 +134,7 @@ bool MergeReturnPass::ProcessStructured(
       state_.pop_back();
     }
 
-    if (!ProcessStructuredBlock(block)) {
+    if (!ProcessStructuredBlock(block, &order)) {
       return false;
     }
 
@@ -235,7 +235,8 @@ bool MergeReturnPass::CreateReturn(BasicBlock* block) {
   return true;
 }
 
-bool MergeReturnPass::ProcessStructuredBlock(BasicBlock* block) {
+bool MergeReturnPass::ProcessStructuredBlock(BasicBlock* block,
+                                             std::list<BasicBlock*>* order) {
   if (block->tail() == block->end()) {
     return true;
   }
@@ -255,7 +256,7 @@ bool MergeReturnPass::ProcessStructuredBlock(BasicBlock* block) {
       tail_opcode == spv::Op::OpUnreachable) {
     assert(CurrentState().InBreakable() &&
            "Should be in the placeholder construct.");
-    if (!BranchToBlock(block, CurrentState().BreakMergeId())) {
+    if (!BranchToBlock(block, CurrentState().BreakMergeId(), order)) {
       return false;
     }
     return_blocks_.insert(block->id());
@@ -263,7 +264,18 @@ bool MergeReturnPass::ProcessStructuredBlock(BasicBlock* block) {
   return true;
 }
 
-bool MergeReturnPass::BranchToBlock(BasicBlock* block, uint32_t target) {
+bool MergeReturnPass::SplitLoopHeader(BasicBlock* header,
+                                      std::list<BasicBlock*>* order) {
+  BasicBlock* new_header = cfg()->SplitLoopHeader(header);
+  if (new_header == nullptr) {
+    return false;
+  }
+  InsertAfterElement(header, new_header, order);
+  return true;
+}
+
+bool MergeReturnPass::BranchToBlock(BasicBlock* block, uint32_t target,
+                                    std::list<BasicBlock*>* order) {
   if (block->tail()->opcode() == spv::Op::OpReturn ||
       block->tail()->opcode() == spv::Op::OpReturnValue) {
     if (!RecordReturned(block)) {
@@ -274,7 +286,9 @@ bool MergeReturnPass::BranchToBlock(BasicBlock* block, uint32_t target) {
 
   BasicBlock* target_block = context()->get_instr_block(target);
   if (target_block->GetLoopMergeInst()) {
-    cfg()->SplitLoopHeader(target_block);
+    if (!SplitLoopHeader(target_block, order)) {
+      return false;
+    }
   }
   if (!UpdatePhiNodes(block, target_block)) {
     return false;
@@ -505,7 +519,7 @@ bool MergeReturnPass::BreakFromConstruct(
   // If |block| is a loop header, then the back edge must jump to the original
   // code, not the new header.
   if (block->GetLoopMergeInst()) {
-    if (cfg()->SplitLoopHeader(block) == nullptr) {
+    if (!SplitLoopHeader(block, order)) {
       return false;
     }
   }
@@ -513,7 +527,9 @@ bool MergeReturnPass::BreakFromConstruct(
   uint32_t merge_block_id = break_merge_inst->GetSingleWordInOperand(0);
   BasicBlock* merge_block = context()->get_instr_block(merge_block_id);
   if (merge_block->GetLoopMergeInst()) {
-    cfg()->SplitLoopHeader(merge_block);
+    if (!SplitLoopHeader(merge_block, order)) {
+      return false;
+    }
   }
 
   // Leave the phi instructions behind.

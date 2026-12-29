@@ -2740,6 +2740,58 @@ TEST_F(MergeReturnPassTest, DebugFunctionDefinitionDefUseRecordsAreUpdated) {
   SinglePassRunAndMatch<MergeReturnPass>(text, true);
 }
 
+TEST_F(MergeReturnPassTest, ReturnsInTwoLoopsWithSharedMergeAndHeader) {
+  // |%loop2| is split because of the return in the first loop.  The return in
+  // the second loop must still branch to the merge block of the second loop.
+  const std::string text = R"(
+; CHECK: OpSelectionMerge [[final:%\w+]] None
+; CHECK-NEXT: OpSwitch
+; CHECK: OpLoopMerge [[merge1:%\w+]]
+; CHECK: [[merge1]] = OpLabel
+; CHECK: OpLoopMerge [[merge2:%\w+]]
+; CHECK-NEXT: OpBranchConditional {{%\w+}} [[ret2:%\w+]] [[merge2]]
+; CHECK: [[ret2]] = OpLabel
+; CHECK-NEXT: OpStore
+; CHECK-NEXT: OpBranch [[merge2]]
+; CHECK: [[merge2]] = OpLabel
+; CHECK-NEXT: OpLoad
+; CHECK-NEXT: OpSelectionMerge
+; CHECK-NEXT: OpBranchConditional {{%\w+}} [[final]]
+; CHECK: [[final]] = OpLabel
+; CHECK-NEXT: OpReturn
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpBranch %loop1
+      %loop1 = OpLabel
+               OpLoopMerge %loop2 %continue1 None
+               OpBranchConditional %true %return1 %loop2
+    %return1 = OpLabel
+               OpReturn
+  %continue1 = OpLabel
+               OpBranch %loop1
+      %loop2 = OpLabel
+               OpLoopMerge %exit %continue2 None
+               OpBranchConditional %true %return2 %exit
+    %return2 = OpLabel
+               OpReturn
+  %continue2 = OpLabel
+               OpBranch %loop2
+       %exit = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<MergeReturnPass>(text, true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools
