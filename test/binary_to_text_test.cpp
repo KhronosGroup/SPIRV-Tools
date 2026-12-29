@@ -696,6 +696,55 @@ OpFunctionEnd
               expected);
 }
 
+// Nested indentation buffers a whole function before emitting it, so the
+// disassembler has to own the words of the instructions it keeps.  The wide
+// OpFunctionCall below grows the parser's scratch buffer past its initial
+// reservation while earlier instructions of the function are still buffered.
+TEST_F(IndentTest, NestedFlippedEndianness) {
+  const std::string input = R"(
+OpCapability Shader
+OpMemoryModel Logical Simple
+OpEntryPoint Fragment %100 "main"
+OpExecutionMode %100 OriginUpperLeft
+%void = OpTypeVoid
+%3 = OpTypeFunction %void
+%bool = OpTypeBool
+%5 = OpConstantNull %bool
+%uint = OpTypeInt 32 0
+%uint_0 = OpConstant %uint 0
+%uint_1 = OpConstant %uint 1
+%uint_2 = OpConstant %uint 2
+%uint_999 = OpConstant %uint 999
+%_ptr_Private_uint = OpTypePointer Private %uint
+%var = OpVariable %_ptr_Private_uint Private
+%100 = OpFunction %void None %3
+%10 = OpLabel
+OpStore %var %uint_0
+OpSelectionMerge %99 None
+OpBranchConditional %5 %30 %40
+%30 = OpLabel
+OpStore %var %uint_1
+%50 = OpFunctionCall %void %100 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2 %uint_0 %uint_1 %uint_2
+OpBranch %99
+%40 = OpLabel
+OpStore %var %uint_2
+OpBranch %99
+%99 = OpLabel
+OpStore %var %uint_999
+OpReturn
+OpFunctionEnd
+)";
+  const uint32_t options = SPV_BINARY_TO_TEXT_OPTION_INDENT |
+                           SPV_BINARY_TO_TEXT_OPTION_NESTED_INDENT;
+  const std::string native = EncodeAndDecodeSuccessfully(
+      input, options, SPV_TEXT_TO_BINARY_OPTION_PRESERVE_NUMERIC_IDS,
+      SPV_ENV_UNIVERSAL_1_0, /* flip_words= */ false);
+  const std::string flipped = EncodeAndDecodeSuccessfully(
+      input, options, SPV_TEXT_TO_BINARY_OPTION_PRESERVE_NUMERIC_IDS,
+      SPV_ENV_UNIVERSAL_1_0, /* flip_words= */ true);
+  EXPECT_THAT(flipped, Eq(native));
+}
+
 TEST_F(IndentTest, NestedWhile) {
   const std::string input = R"(
 OpCapability Shader
