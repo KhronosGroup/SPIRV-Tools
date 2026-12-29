@@ -67,6 +67,15 @@ class SPIRV_TOOLS_EXPORT LinkerOptions {
     allow_ptr_type_mismatch_ = allow_ptr_type_mismatch;
   }
 
+  // Returns whether to skip validating the input modules.
+  bool GetSkipValidation() const { return skip_validation_; }
+
+  // Sets whether to skip validating the input modules. The input modules are
+  // validated before being linked unless this is set.
+  void SetSkipValidation(bool skip_validation) {
+    skip_validation_ = skip_validation;
+  }
+
   std::string GetFnVarTargetsCsv() const { return fnvar_targets_csv_; }
   void SetFnVarTargetsCsv(std::string fnvar_targets_csv) {
     fnvar_targets_csv_ = fnvar_targets_csv;
@@ -93,6 +102,7 @@ class SPIRV_TOOLS_EXPORT LinkerOptions {
   bool allow_partial_linkage_{false};
   bool use_highest_version_{false};
   bool allow_ptr_type_mismatch_{false};
+  bool skip_validation_{false};
   std::string fnvar_targets_csv_{""};
   std::string fnvar_architectures_csv_{""};
   bool has_fnvar_capabilities_ = false;
@@ -102,12 +112,14 @@ class SPIRV_TOOLS_EXPORT LinkerOptions {
 // Links one or more SPIR-V modules into a new SPIR-V module. That is, combine
 // several SPIR-V modules into one, resolving link dependencies between them.
 //
-// At least one binary has to be provided in |binaries|. Those binaries do not
-// have to be valid, but they should be at least parseable.
+// At least one binary has to be provided in |binaries|. Each binary is
+// validated before being linked, unless `LinkerOptions::SetSkipValidation()`
+// was used, in which case the binaries only have to be parseable.
 // The functions can fail due to the following:
 // * The given context was not initialised using `spvContextCreate()`;
 // * No input modules were given;
 // * One or more of those modules were not parseable;
+// * One or more of those modules did not validate;
 // * The input modules used different addressing or memory models;
 // * The ID or global variable number limit were exceeded;
 // * Some entry points were defined multiple times;

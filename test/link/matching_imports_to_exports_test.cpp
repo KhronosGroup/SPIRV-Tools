@@ -684,6 +684,107 @@ OpFunctionEnd
   }
 }
 
+TEST_F(MatchingImportsToExports, FunctionCallTooManyArguments) {
+  // The call passes more arguments than the function has parameters. Linking
+  // such a module used to read past the end of the exported function's
+  // parameter list while fixing up the call; it is now rejected up front.
+  const std::string body1 = R"(
+OpCapability Addresses
+OpCapability Linkage
+OpCapability Kernel
+OpMemoryModel Physical64 OpenCL
+OpDecorate %1 LinkageAttributes "foo" Import
+ %2 = OpTypeVoid
+ %3 = OpTypeInt 32 0
+ %4 = OpTypePointer Function %3
+ %5 = OpTypeFunction %2 %4
+ %1 = OpFunction %2 None %5
+ %6 = OpFunctionParameter %4
+OpFunctionEnd
+ %7 = OpFunction %2 None %5
+ %8 = OpFunctionParameter %4
+ %9 = OpLabel
+%10 = OpFunctionCall %2 %1 %8 %8
+OpReturn
+OpFunctionEnd
+)";
+  const std::string body2 = R"(
+OpCapability Addresses
+OpCapability Linkage
+OpCapability Kernel
+OpMemoryModel Physical64 OpenCL
+OpDecorate %1 LinkageAttributes "foo" Export
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypePointer Function %3
+%5 = OpTypeFunction %2 %4
+%1 = OpFunction %2 None %5
+%6 = OpFunctionParameter %4
+%7 = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  SetValidateInputs(true);
+  LinkerOptions options;
+  options.SetAllowPtrTypeMismatch(true);
+  spvtest::Binary linked_binary;
+  EXPECT_EQ(SPV_ERROR_INVALID_BINARY,
+            AssembleAndLink({body1, body2}, &linked_binary, options));
+  EXPECT_THAT(GetErrorMessage(),
+              HasSubstr("OpFunctionCall Function <id>'s parameter count does "
+                        "not match the argument count."));
+  EXPECT_THAT(GetErrorMessage(),
+              HasSubstr("Module 1 out of 2 failed to validate."));
+}
+
+TEST_F(MatchingImportsToExports, ValidInputsAreLinked) {
+  // The same pair of modules, with the call passing a single argument, links
+  // with input validation on.
+  const std::string body1 = R"(
+OpCapability Addresses
+OpCapability Linkage
+OpCapability Kernel
+OpMemoryModel Physical64 OpenCL
+OpDecorate %1 LinkageAttributes "foo" Import
+ %2 = OpTypeVoid
+ %3 = OpTypeInt 32 0
+ %4 = OpTypePointer Function %3
+ %5 = OpTypeFunction %2 %4
+ %1 = OpFunction %2 None %5
+ %6 = OpFunctionParameter %4
+OpFunctionEnd
+ %7 = OpFunction %2 None %5
+ %8 = OpFunctionParameter %4
+ %9 = OpLabel
+%10 = OpFunctionCall %2 %1 %8
+OpReturn
+OpFunctionEnd
+)";
+  const std::string body2 = R"(
+OpCapability Addresses
+OpCapability Linkage
+OpCapability Kernel
+OpMemoryModel Physical64 OpenCL
+OpDecorate %1 LinkageAttributes "foo" Export
+%2 = OpTypeVoid
+%3 = OpTypeInt 32 0
+%4 = OpTypePointer Function %3
+%5 = OpTypeFunction %2 %4
+%1 = OpFunction %2 None %5
+%6 = OpFunctionParameter %4
+%7 = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  SetValidateInputs(true);
+  spvtest::Binary linked_binary;
+  ASSERT_EQ(SPV_SUCCESS, AssembleAndLink({body1, body2}, &linked_binary))
+      << GetErrorMessage();
+  EXPECT_THAT(GetErrorMessage(), std::string());
+}
+
 TEST_F(MatchingImportsToExports, FunctionSignatureMismatchPointer) {
   const std::string body1 = R"(
 OpCapability Linkage
