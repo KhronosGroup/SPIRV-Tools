@@ -1740,6 +1740,132 @@ TEST_F(ValidateShaderDebugInfo, EntryPointNotAFunction) {
   EXPECT_THAT(getDiagnosticString(), HasSubstr("is not a function"));
 }
 
+TEST_F(ValidateShaderDebugInfo, FunctionWithForwardRefs) {
+  const std::string str = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+               OpExtension "SPV_KHR_relaxed_extended_instruction"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+          %2 = OpString "a.hlsl"
+          %3 = OpString "struct A {
+  void foo() {}
+};"
+          %4 = OpString "foo"
+       %void = OpTypeVoid
+          %5 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+         %18 = OpExtInst %void %1 DebugSource %2 %3
+         %19 = OpExtInst %void %1 DebugCompilationUnit %uint_1 %uint_4 %18 %uint_4
+         %20 = OpExtInst %void %1 DebugTypeFunction %uint_3 %void
+         %21 = OpExtInstWithForwardRefsKHR %void %1 DebugFunction %4 %20 %18 %uint_2 %uint_3 %22 %4 %uint_3 %uint_2
+         %22 = OpExtInst %void %1 DebugTypeComposite %4 %uint_1 %18 %uint_1 %uint_1 %19 %4 %uint_0 %uint_3 %21
+       %main = OpFunction %void None %5
+         %15 = OpLabel
+         %16 = OpExtInst %void %1 DebugFunctionDefinition %21 %main
+               OpReturnValue %uint_1
+               OpFunctionEnd
+)";
+  CompileSuccessfully(str.c_str(), SPV_ENV_VULKAN_1_3);
+  EXPECT_NE(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_3));
+  EXPECT_THAT(getDiagnosticString(), HasSubstr(R"(  --> a.hlsl:2:3
+  |
+2 |   void foo() {}
+  |)"));
+}
+
+// spirv-link doesn't merge the OpExtInstImport
+TEST_F(ValidateShaderDebugInfo, MultipleImports) {
+  const std::string str = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+          %9 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+          %2 = OpString "a.comp"
+          %3 = OpString "#version 450
+void main() {
+    float x = 1;
+}"
+       %void = OpTypeVoid
+          %5 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %uint_0 = OpConstant %uint 0
+     %uint_3 = OpConstant %uint 3
+      %float = OpTypeFloat 32
+         %18 = OpExtInst %void %1 DebugSource %2 %3
+       %main = OpFunction %void None %5
+         %15 = OpLabel
+         %16 = OpExtInst %void %1 DebugLine %18 %uint_3 %uint_3 %uint_0 %uint_0
+         %17 = OpFAdd %float %uint_0 %uint_0
+               OpReturn
+               OpFunctionEnd
+)";
+  CompileSuccessfully(str.c_str(), SPV_ENV_VULKAN_1_3);
+  EXPECT_NE(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_3));
+  EXPECT_THAT(getDiagnosticString(), HasSubstr(R"(  --> a.comp:3:0
+  |
+3 |     float x = 1;
+  |)"));
+}
+
+TEST_F(ValidateShaderDebugInfo, StoreSameLineAsDeclare) {
+  const std::string str = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+          %2 = OpString "a.comp"
+          %3 = OpString "#version 450
+void main() {
+    uint x = 0;
+}"
+          %4 = OpString "x"
+       %void = OpTypeVoid
+          %5 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_2 = OpConstant %uint 2
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+     %uint_6 = OpConstant %uint 6
+    %uint_32 = OpConstant %uint 32
+      %float = OpTypeFloat 32
+    %float_0 = OpConstant %float 0
+         %18 = OpExtInst %void %1 DebugSource %2 %3
+         %19 = OpExtInst %void %1 DebugCompilationUnit %uint_1 %uint_4 %18 %uint_2
+         %20 = OpExtInst %void %1 DebugTypeBasic %4 %uint_32 %uint_6 %uint_0
+         %21 = OpExtInst %void %1 DebugLocalVariable %4 %20 %18 %uint_3 %uint_0 %19 %uint_4
+         %22 = OpExtInst %void %1 DebugExpression
+%_ptr_Function_uint = OpTypePointer Function %uint
+       %main = OpFunction %void None %5
+         %15 = OpLabel
+          %x = OpVariable %_ptr_Function_uint Function
+         %16 = OpExtInst %void %1 DebugLine %18 %uint_3 %uint_3 %uint_0 %uint_0
+         %17 = OpExtInst %void %1 DebugDeclare %21 %x %22
+               OpStore %x %float_0
+               OpReturn
+               OpFunctionEnd
+)";
+  CompileSuccessfully(str.c_str(), SPV_ENV_VULKAN_1_3);
+  EXPECT_NE(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_3));
+  const std::string diag = getDiagnosticString();
+  EXPECT_THAT(diag, HasSubstr("  --> a.comp:3:0"));
+  EXPECT_EQ(diag.find("a.comp"), diag.rfind("a.comp"));
+}
+
 }  // namespace
 }  // namespace val
 }  // namespace spvtools

@@ -2827,8 +2827,13 @@ void ValidationState_t::PrintShaderDebugInfoSource(
 
   const Instruction* file_string =
       FindDef(debug_source->GetOperandAs<uint32_t>(4));
-  ss << "\n  --> " << file_string->GetOperandAs<std::string>(1) << ":"
-     << source_info.line_start << ":" << source_info.column_start << '\n';
+
+  std::ostringstream location;
+  location << "\n  --> " << file_string->GetOperandAs<std::string>(1) << ":"
+           << source_info.line_start << ":" << source_info.column_start << '\n';
+  // A variable can be used on the same line it is declared
+  if (ss.str().find(location.str()) != std::string::npos) return;
+  ss << location.str();
 
   // The Text operand is optional
   if (debug_source->operands().size() < 6) return;
