@@ -136,6 +136,11 @@ class Function {
   /// Returns a list of all the cfg constructs in the function
   std::list<Construct>& constructs();
 
+  /// Returns a reference to the construct of type @p t corresponding to the
+  /// given entry block. The construct must exist.
+  Construct& FindConstructForEntryBlock(const BasicBlock* entry_block,
+                                        ConstructType t);
+
   /// Returns the number of blocks in the current function being parsed
   size_t block_count() const;
 
@@ -257,11 +262,6 @@ class Function {
   // Adds a copy of the given Construct, and tracks it by its entry block.
   // Returns a reference to the stored construct.
   Construct& AddConstruct(const Construct& new_construct);
-
-  // Returns a reference to the construct corresponding to the given entry
-  // block.
-  Construct& FindConstructForEntryBlock(const BasicBlock* entry_block,
-                                        ConstructType t);
 
   /// The result id of OpFunction
   uint32_t id_;
