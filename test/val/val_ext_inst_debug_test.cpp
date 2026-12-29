@@ -3774,6 +3774,85 @@ TEST_F(ValidateVulkan100DebugInfo, DebugDeclareUntypedVariable) {
   ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
 }
 
+TEST_F(ValidateVulkan100DebugInfo, DebugDeclareParamByValue) {
+  const std::string src = R"(
+%src = OpString "simple.hlsl"
+%code = OpString "void func(float foo) {}"
+%float_name = OpString "float"
+%foo_name = OpString "foo"
+)";
+
+  const std::string constants = R"(
+%u32_10 = OpConstant %u32 10
+%func2_type = OpTypeFunction %void %f32
+)";
+
+  const std::string dbg_inst_header = R"(
+%dbg_src = OpExtInst %void %DbgExt DebugSource %src %code
+%comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
+%null_expr = OpExtInst %void %DbgExt DebugExpression
+%float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
+%foo_info = OpExtInst %void %DbgExt DebugLocalVariable %foo_name %float_info %dbg_src %u32_1 %u32_10 %comp_unit %u32_4
+)";
+
+  const std::string body = R"(
+OpReturn
+OpFunctionEnd
+%func2 = OpFunction %void None %func2_type
+%foo = OpFunctionParameter %f32
+%func2_entry = OpLabel
+%decl = OpExtInst %void %DbgExt DebugDeclare %foo_info %foo %null_expr
+)";
+
+  CompileSuccessfully(GenerateShaderCodeForDebugInfo(
+      src, constants, dbg_inst_header, body, shader_extension_100, "Vertex"));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("expected operand Variable to have a pointer type when "
+                        "it is an OpFunctionParameter"));
+}
+
+TEST_F(ValidateVulkan100DebugInfo, DebugDeclareParamUntypedPointer) {
+  const std::string src = R"(
+%src = OpString "simple.hlsl"
+%code = OpString "void func(float foo) {}"
+%float_name = OpString "float"
+%foo_name = OpString "foo"
+)";
+
+  const std::string constants = R"(
+%u32_10 = OpConstant %u32 10
+%untyped_ptr = OpTypeUntypedPointerKHR Function
+%func2_type = OpTypeFunction %void %untyped_ptr
+)";
+
+  const std::string dbg_inst_header = R"(
+%dbg_src = OpExtInst %void %DbgExt DebugSource %src %code
+%comp_unit = OpExtInst %void %DbgExt DebugCompilationUnit %u32_2 %u32_4 %dbg_src %u32_5
+%null_expr = OpExtInst %void %DbgExt DebugExpression
+%float_info = OpExtInst %void %DbgExt DebugTypeBasic %float_name %u32_32 %u32_3 %u32_0
+%foo_info = OpExtInst %void %DbgExt DebugLocalVariable %foo_name %float_info %dbg_src %u32_1 %u32_10 %comp_unit %u32_4
+)";
+
+  const std::string body = R"(
+OpReturn
+OpFunctionEnd
+%func2 = OpFunction %void None %func2_type
+%foo = OpFunctionParameter %untyped_ptr
+%func2_entry = OpLabel
+%decl = OpExtInst %void %DbgExt DebugDeclare %foo_info %foo %null_expr
+)";
+
+  const std::string extensions = R"(
+OpCapability UntypedPointersKHR
+OpExtension "SPV_KHR_untyped_pointers"
+)" + shader_extension_100;
+
+  CompileSuccessfully(GenerateShaderCodeForDebugInfo(
+      src, constants, dbg_inst_header, body, extensions, "Vertex"));
+  ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
+}
+
 TEST_P(ValidateVulkan100DebugInfoDebugDeclare, Fail) {
   const std::string src = R"(
 %src = OpString "simple.hlsl"

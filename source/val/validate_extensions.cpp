@@ -4169,6 +4169,13 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
                  << "expected operand Variable must be a result id of "
                     "OpVariable, OpUntypedVariableKHR, or OpFunctionParameter";
         }
+        if (operand->opcode() == spv::Op::OpFunctionParameter &&
+            !_.IsPointerType(operand->type_id())) {
+          return _.diag(SPV_ERROR_INVALID_DATA, inst)
+                 << GetExtInstName(_, inst) << ": "
+                 << "expected operand Variable to have a pointer type when it "
+                    "is an OpFunctionParameter";
+        }
 
         CHECK_DEBUG_OPERAND("Expression", CommonDebugInfoDebugExpression, 7);
         break;
