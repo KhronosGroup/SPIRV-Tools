@@ -114,9 +114,11 @@ void SSARewriter::ReplacePhiUsersWith(const PhiCandidate& phi_to_remove,
         }
       }
     } else if (bb->id() == user_id) {
-      // The phi candidate is the definition of the variable at basic block
-      // |bb|.  We must change this to the replacement.
-      WriteVariable(phi_to_remove.var_id(), bb, repl_id);
+      // A store may have superseded the phi since |bb| was added as a user.
+      if (GetValueAtBlock(phi_to_remove.var_id(), bb) ==
+          phi_to_remove.result_id()) {
+        WriteVariable(phi_to_remove.var_id(), bb, repl_id);
+      }
     } else {
       // For regular loads, traverse the |load_replacement_| table looking for
       // instances of |phi_to_remove|.
