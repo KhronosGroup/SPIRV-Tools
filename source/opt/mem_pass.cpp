@@ -517,6 +517,9 @@ void MemPass::CollectTargetVars(Function* func) {
         case spv::Op::OpLoad: {
           uint32_t varId;
           (void)GetPtr(&inst, &varId);
+          // Checking the references walks all uses of the variable, so do it
+          // only the first time the variable is seen.
+          if (seen_target_vars_.count(varId) != 0) break;
           if (!IsTargetVar(varId)) break;
           if (HasOnlySupportedRefs(varId)) break;
           seen_non_target_vars_.insert(varId);
