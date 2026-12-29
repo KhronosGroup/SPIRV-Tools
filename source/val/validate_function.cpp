@@ -283,16 +283,14 @@ spv_result_t ValidateFunctionCall(ValidationState_t& _,
           if (argument->opcode() != spv::Op::OpVariable &&
               argument->opcode() != spv::Op::OpUntypedVariableKHR &&
               argument->opcode() != spv::Op::OpFunctionParameter) {
-            const bool ssbo_vptr =
-                _.HasCapability(
-                    spv::Capability::VariablePointersStorageBuffer) &&
-                sc == spv::StorageClass::StorageBuffer;
-            const bool wg_vptr =
-                _.HasCapability(spv::Capability::VariablePointers) &&
-                sc == spv::StorageClass::Workgroup;
+            // Either variable pointers capability lifts the restriction for
+            // both storage classes. Whether a Workgroup pointer may be a
+            // variable pointer is checked in validate_logical_pointers.cpp.
+            const bool vptr = _.features().variable_pointers &&
+                              (sc == spv::StorageClass::StorageBuffer ||
+                               sc == spv::StorageClass::Workgroup);
             const bool uc_ptr = sc == spv::StorageClass::UniformConstant;
-            if (!_.options()->before_hlsl_legalization && !ssbo_vptr &&
-                !wg_vptr && !uc_ptr) {
+            if (!_.options()->before_hlsl_legalization && !vptr && !uc_ptr) {
               return _.diag(SPV_ERROR_INVALID_ID, inst)
                      << "Pointer operand " << _.getIdName(argument_id)
                      << " must be a memory object declaration";
