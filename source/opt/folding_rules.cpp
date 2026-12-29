@@ -2808,6 +2808,26 @@ uint32_t GetNumberOfElements(const analysis::Type* type) {
   return 0;
 }
 
+// Returns true if the OpCompositeInsert |inst| replaces the entire object that
+// contains the element inserted by the OpCompositeInsert |element_inst|.
+bool InsertReplacesContainer(const Instruction* inst,
+                             const Instruction* element_inst) {
+  assert(inst->opcode() == spv::Op::OpCompositeInsert &&
+         element_inst->opcode() == spv::Op::OpCompositeInsert &&
+         "Instructions must be OpCompositeInsert.");
+
+  if (inst->NumInOperands() >= element_inst->NumInOperands()) {
+    return false;
+  }
+  for (uint32_t i = 2; i < inst->NumInOperands(); i++) {
+    if (inst->GetSingleWordInOperand(i) !=
+        element_inst->GetSingleWordInOperand(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Returns a map with the set of values that were inserted into an object by
 // the chain of OpCompositeInsertInstruction starting with |inst|.
 // The map will map the index to the value inserted at that index. An empty map
@@ -2817,6 +2837,14 @@ std::map<uint32_t, uint32_t> GetInsertedValues(Instruction* inst) {
   std::map<uint32_t, uint32_t> values_inserted;
   Instruction* current_inst = inst;
   while (current_inst->opcode() == spv::Op::OpCompositeInsert) {
+    if (InsertReplacesContainer(current_inst, inst)) {
+      // This is to catch the case
+      //   %2 = OpCompositeInsert %m2x2int %int_1 %m2x2int_undef 0 0
+      //   %3 = OpCompositeInsert %m2x2int %v2int_2_3 %2 0
+      //   %4 = OpCompositeInsert %m2x2int %int_4 %3 0 1
+      // Values inserted before %3 have been overwritten.
+      break;
+    }
     if (current_inst->NumInOperands() > inst->NumInOperands()) {
       // This is to catch the case
       //   %2 = OpCompositeInsert %m2x2int %v2int_1_0 %m2x2int_undef 0
