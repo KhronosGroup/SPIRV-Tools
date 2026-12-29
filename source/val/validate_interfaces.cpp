@@ -85,7 +85,7 @@ spv_result_t check_interface_variable(ValidationState_t& _,
     const auto user = uses[i];
     if (const Function* func = user->function()) {
       functions.push_back(func);
-    } else {
+    } else if (!user->IsNonSemantic()) {  // DebugInfo can reference itself
       // In the rare case that the variable is used by another instruction in
       // the global scope, continue searching for an instruction used in a
       // function.

@@ -5731,6 +5731,113 @@ line 3
   ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
 }
 
+TEST_F(ValidateVulkan100DebugInfo, DebugSourceContinuedNoDebugSource) {
+  const std::string src = R"(
+%src = OpString "simple.hlsl"
+%code = OpString "line 1"
+)";
+
+  const std::string dbg_inst_header = R"(
+%dbg_src = OpExtInst %void %DbgExt DebugSource %src %code
+%dbg_none = OpExtInst %void %DbgExt DebugInfoNone
+%dbg_src2 = OpExtInst %void %DbgExt DebugSourceContinued %code
+)";
+
+  CompileSuccessfully(GenerateShaderCodeForDebugInfo(
+      src, "", dbg_inst_header, "", shader_extension_100, "Vertex"));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("DebugSourceContinued: must be preceded by a "
+                        "DebugSource with Text or a DebugSourceContinued"));
+}
+
+TEST_F(ValidateVulkan100DebugInfo, DebugSourceContinuedNoText) {
+  const std::string src = R"(
+%src = OpString "simple.hlsl"
+%code = OpString "line 1"
+)";
+
+  const std::string dbg_inst_header = R"(
+%dbg_src = OpExtInst %void %DbgExt DebugSource %src
+%dbg_src2 = OpExtInst %void %DbgExt DebugSourceContinued %code
+)";
+
+  CompileSuccessfully(GenerateShaderCodeForDebugInfo(
+      src, "", dbg_inst_header, "", shader_extension_100, "Vertex"));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("DebugSourceContinued: must be preceded by a "
+                        "DebugSource with Text or a DebugSourceContinued"));
+}
+
+TEST_F(ValidateVulkan100DebugInfo, DebugFunctionDefinitionBeforeLabel) {
+  const std::string str = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+          %2 = OpString "main"
+       %void = OpTypeVoid
+          %5 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %uint_1 = OpConstant %uint 1
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+         %18 = OpExtInst %void %1 DebugSource %2
+         %19 = OpExtInst %void %1 DebugCompilationUnit %uint_1 %uint_4 %18 %uint_4
+         %20 = OpExtInst %void %1 DebugTypeFunction %uint_3 %void
+         %21 = OpExtInst %void %1 DebugFunction %2 %20 %18 %uint_1 %uint_1 %19 %2 %uint_3 %uint_1
+       %main = OpFunction %void None %5
+         %16 = OpExtInst %void %1 DebugFunctionDefinition %21 %main
+         %15 = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+  CompileSuccessfully(str);
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("DebugFunctionDefinition: must be in the entry basic "
+                        "block of the function"));
+}
+
+TEST_F(ValidateVulkan100DebugInfo, InterfaceVariableForwardRefLoop) {
+  const std::string str = R"(
+               OpCapability Shader
+               OpExtension "SPV_KHR_non_semantic_info"
+               OpExtension "SPV_KHR_relaxed_extended_instruction"
+          %1 = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+          %2 = OpString "main"
+       %void = OpTypeVoid
+          %5 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+     %uint_3 = OpConstant %uint 3
+     %uint_4 = OpConstant %uint 4
+%_ptr_Input_uint = OpTypePointer Input %uint
+          %x = OpVariable %_ptr_Input_uint Input
+         %18 = OpExtInst %void %1 DebugSource %2
+         %19 = OpExtInst %void %1 DebugCompilationUnit %uint_1 %uint_4 %18 %uint_4
+         %20 = OpExtInst %void %1 DebugTypeFunction %uint_3 %void
+         %21 = OpExtInstWithForwardRefsKHR %void %1 DebugFunction %2 %20 %18 %uint_1 %uint_1 %22 %2 %uint_3 %uint_1
+         %22 = OpExtInst %void %1 DebugTypeComposite %2 %x %18 %uint_1 %uint_1 %19 %2 %uint_0 %uint_3 %21
+       %main = OpFunction %void None %5
+         %15 = OpLabel
+         %16 = OpLoad %uint %x
+               OpReturn
+               OpFunctionEnd
+)";
+  CompileSuccessfully(str);
+  ASSERT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("but is not listed as an interface"));
+}
+
 TEST_F(ValidateVulkan100DebugInfo, DebugLineMultipleDebugSourceContinued) {
   const std::string src = R"(
 %src = OpString "simple.hlsl"

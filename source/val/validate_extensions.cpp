@@ -3618,7 +3618,7 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
         CHECK_DEBUG_OPERAND("Function", CommonDebugInfoDebugFunction, 5);
         CHECK_OPERAND("Definition", spv::Op::OpFunction, 6);
         const auto* current_function = inst->function();
-        if (current_function->first_block()->id() != inst->block()->id()) {
+        if (current_function->first_block() != inst->block()) {
           return _.diag(SPV_ERROR_INVALID_DATA, inst)
                  << GetExtInstName(_, inst)
                  << ": must be in the entry basic block of the function";
@@ -3715,6 +3715,19 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
       }
       case NonSemanticShaderDebugInfoDebugSourceContinued: {
         CHECK_OPERAND("Text", spv::Op::OpString, 5);
+        const Instruction* prev = inst - 1;
+        const bool has_text =
+            prev->IsDebugInfo() && prev->word(3) == inst->word(3) &&
+            (prev->word(4) == NonSemanticShaderDebugInfoDebugSourceContinued ||
+             (prev->word(4) == NonSemanticShaderDebugInfoDebugSource &&
+              prev->words().size() == 7));
+        if (!has_text) {
+          return _.diag(SPV_ERROR_INVALID_DATA, inst)
+                 << GetExtInstName(_, inst)
+                 << ": must be preceded by a DebugSource with Text or a "
+                    "DebugSourceContinued";
+        }
+
         // OpenCL didn't have a Continued version
         BuildDebugSourceLineLength(_, inst, ext_inst_index);
         break;
