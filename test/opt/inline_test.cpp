@@ -943,6 +943,89 @@ TEST_F(InlineTest, OpSampledImageOutOfBlock) {
       /* skip_nop = */ false, /* do_validate = */ true);
 }
 
+TEST_F(InlineTest, OpSampledImageOutOfBlockInInlinedCode) {
+  // %sample uses an OpSampledImage across a call to %abs, which has more than
+  // one block.  When both are inlined into %main, the OpSampledImage to
+  // regenerate is itself inlined code.
+  const std::string text = R"(
+; CHECK: OpFunction %void
+; CHECK: [[image:%\w+]] = OpLoad [[image_type:%\w+]] %image
+; CHECK: [[sampler:%\w+]] = OpLoad {{%\w+}} %sampler
+; CHECK: [[first:%\w+]] = OpSampledImage [[type:%\w+]] [[image]] [[sampler]]
+; CHECK: OpImageSampleExplicitLod %v4float [[first]]
+; CHECK: OpBranchConditional
+; CHECK: OpLabel
+; CHECK: OpLabel
+; CHECK: [[second:%\w+]] = OpSampledImage [[type]] [[image]] [[sampler]]
+; CHECK-NEXT: OpImageSampleExplicitLod %v4float [[second]]
+; CHECK: OpFunctionEnd
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main" %color
+               OpExecutionMode %main OriginUpperLeft
+               OpName %color "color"
+               OpName %image "image"
+               OpName %sampler "sampler"
+               OpDecorate %color Location 0
+               OpDecorate %image DescriptorSet 0
+               OpDecorate %image Binding 0
+               OpDecorate %sampler DescriptorSet 0
+               OpDecorate %sampler Binding 1
+       %void = OpTypeVoid
+    %void_fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+    %v2float = OpTypeVector %float 2
+    %v4float = OpTypeVector %float 4
+       %bool = OpTypeBool
+   %float_fn = OpTypeFunction %float %float
+      %v4_fn = OpTypeFunction %v4float
+    %float_0 = OpConstant %float 0
+    %float_1 = OpConstant %float 1
+      %coord = OpConstantComposite %v2float %float_1 %float_1
+ %image_type = OpTypeImage %float 2D 0 0 0 1 Unknown
+%sampler_type = OpTypeSampler
+%sampled_type = OpTypeSampledImage %image_type
+  %ptr_image = OpTypePointer UniformConstant %image_type
+%ptr_sampler = OpTypePointer UniformConstant %sampler_type
+    %ptr_out = OpTypePointer Output %v4float
+      %image = OpVariable %ptr_image UniformConstant
+    %sampler = OpVariable %ptr_sampler UniformConstant
+      %color = OpVariable %ptr_out Output
+       %main = OpFunction %void None %void_fn
+ %main_entry = OpLabel
+     %result = OpFunctionCall %v4float %sample
+               OpStore %color %result
+               OpReturn
+               OpFunctionEnd
+     %sample = OpFunction %v4float None %v4_fn
+%sample_entry = OpLabel
+          %i = OpLoad %image_type %image
+          %s = OpLoad %sampler_type %sampler
+         %si = OpSampledImage %sampled_type %i %s
+          %a = OpImageSampleExplicitLod %v4float %si %coord Lod %float_0
+          %x = OpCompositeExtract %float %a 0
+        %lod = OpFunctionCall %float %abs %x
+          %b = OpImageSampleExplicitLod %v4float %si %coord Lod %lod
+               OpReturnValue %b
+               OpFunctionEnd
+        %abs = OpFunction %float None %float_fn
+          %v = OpFunctionParameter %float
+  %abs_entry = OpLabel
+        %neg = OpFOrdLessThan %bool %v %float_0
+               OpSelectionMerge %merge None
+               OpBranchConditional %neg %then %merge
+       %then = OpLabel
+         %nv = OpFNegate %float %v
+               OpBranch %merge
+      %merge = OpLabel
+        %phi = OpPhi %float %v %abs_entry %nv %then
+               OpReturnValue %phi
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<InlineExhaustivePass>(text, true);
+}
+
 TEST_F(InlineTest, OpImageOutOfBlock) {
   // #version 450
   //

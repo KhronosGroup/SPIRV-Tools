@@ -71,6 +71,10 @@ class BasicBlock {
   // Appends all of block's instructions (except label) to this block
   inline void AddInstructions(BasicBlock* bp);
 
+  // Moves the instructions of |bp| before |last| to this block, which must be
+  // empty.  Takes constant time.
+  inline void TakeInstructionsBefore(BasicBlock* bp, iterator last);
+
   // The pointer to the label starting this basic block.
   std::unique_ptr<Instruction>& GetLabel() { return label_; }
 
@@ -248,6 +252,11 @@ inline BasicBlock::BasicBlock(std::unique_ptr<Instruction> label)
 
 inline void BasicBlock::AddInstruction(std::unique_ptr<Instruction> i) {
   insts_.push_back(std::move(i));
+}
+
+inline void BasicBlock::TakeInstructionsBefore(BasicBlock* bp, iterator last) {
+  assert(insts_.empty());
+  insts_.Splice(insts_.end(), &bp->insts_, bp->begin(), last);
 }
 
 inline void BasicBlock::AddInstructions(BasicBlock* bp) {

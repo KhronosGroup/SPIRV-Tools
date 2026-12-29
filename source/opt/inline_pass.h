@@ -95,6 +95,10 @@ class InlinePass : public Pass {
   // is used.
   bool IsSameBlockOp(const Instruction* inst) const;
 
+  // Return true if an instruction after |inst| in its block uses the result of
+  // a same-block op.
+  bool IsSameBlockOpUsedAfter(const Instruction* inst) const;
+
   // Clone operands which must be in same block as consumer instructions.
   // Look in preCallSB for instructions that need cloning. Look in
   // postCallSB for instructions already cloned. Add cloned instruction
@@ -162,6 +166,9 @@ class InlinePass : public Pass {
   // Map from block's label id to block. TODO(dnovillo): This is superfluous wrt
   // CFG. It has functionality not present in CFG. Consolidate.
   std::unordered_map<uint32_t, BasicBlock*> id2block_;
+
+  // Result ids of all same-block ops in the functions of the module.
+  std::unordered_set<uint32_t> same_block_op_ids_;
 
   // Set of ids of functions with early return.
   std::set<uint32_t> early_return_funcs_;

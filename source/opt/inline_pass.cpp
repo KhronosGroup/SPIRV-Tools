@@ -240,6 +240,18 @@ bool InlinePass::IsSameBlockOp(const Instruction* inst) const {
          inst->opcode() == spv::Op::OpImage;
 }
 
+bool InlinePass::IsSameBlockOpUsedAfter(const Instruction* inst) const {
+  if (same_block_op_ids_.empty()) return false;
+  for (inst = inst->NextNode(); inst; inst = inst->NextNode()) {
+    if (!inst->WhileEachInId([this](const uint32_t* iid) {
+          return same_block_op_ids_.count(*iid) == 0;
+        })) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool InlinePass::CloneSameBlockOps(
     std::unique_ptr<Instruction>* inst,
     std::unordered_map<uint32_t, uint32_t>* postCallSB,
@@ -268,6 +280,7 @@ bool InlinePass::CloneSameBlockOps(
         }
         get_decoration_mgr()->CloneDecorations(rid, nid);
         sb_inst->SetResultId(nid);
+        same_block_op_ids_.insert(nid);
         (*postCallSB)[rid] = nid;
         *iid = nid;
         (*block_ptr)->AddInstruction(std::move(sb_inst));
@@ -284,18 +297,15 @@ void InlinePass::MoveInstsBeforeEntryBlock(
     std::unordered_map<uint32_t, Instruction*>* preCallSB,
     BasicBlock* new_blk_ptr, BasicBlock::iterator call_inst_itr,
     UptrVectorIterator<BasicBlock> call_block_itr) {
-  for (auto cii = call_block_itr->begin(); cii != call_inst_itr;
-       cii = call_block_itr->begin()) {
-    Instruction* inst = &*cii;
-    inst->RemoveFromList();
-    std::unique_ptr<Instruction> cp_inst(inst);
-    // Remember same-block ops for possible regeneration.
-    if (IsSameBlockOp(&*cp_inst)) {
-      auto* sb_inst_ptr = cp_inst.get();
-      (*preCallSB)[cp_inst->result_id()] = sb_inst_ptr;
+  // Remember same-block ops for possible regeneration.  This has to look at
+  // every instruction before the call, which includes all the code inlined into
+  // this block so far.  Skip it unless something after the call needs it.
+  if (IsSameBlockOpUsedAfter(&*call_inst_itr)) {
+    for (auto ii = call_block_itr->begin(); ii != call_inst_itr; ++ii) {
+      if (IsSameBlockOp(&*ii)) (*preCallSB)[ii->result_id()] = &*ii;
     }
-    new_blk_ptr->AddInstruction(std::move(cp_inst));
   }
+  new_blk_ptr->TakeInstructionsBefore(&*call_block_itr, call_inst_itr);
 }
 
 std::unique_ptr<BasicBlock> InlinePass::AddGuardBlock(
@@ -379,6 +389,7 @@ bool InlinePass::InlineSingleInstruction(
     }
     uint32_t nid = mapItr->second;
     cp_inst->SetResultId(nid);
+    if (IsSameBlockOp(cp_inst.get())) same_block_op_ids_.insert(nid);
     get_decoration_mgr()->CloneDecorations(rid, nid);
   }
 
@@ -866,6 +877,7 @@ void InlinePass::InitializeInline() {
   inlinable_.clear();
   no_return_in_loop_.clear();
   early_return_funcs_.clear();
+  same_block_op_ids_.clear();
   funcs_called_from_continue_ =
       context()->GetStructuredCFGAnalysis()->FindFuncsCalledFromContinue();
 
@@ -874,6 +886,9 @@ void InlinePass::InitializeInline() {
     id2function_[fn.result_id()] = &fn;
     for (auto& blk : fn) {
       id2block_[blk.id()] = &blk;
+      for (auto& inst : blk) {
+        if (IsSameBlockOp(&inst)) same_block_op_ids_.insert(inst.result_id());
+      }
     }
     // Compute inlinability
     if (IsInlinableFunction(&fn)) inlinable_.insert(fn.result_id());
