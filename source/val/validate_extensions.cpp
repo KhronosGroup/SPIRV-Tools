@@ -1490,6 +1490,9 @@ spv_result_t ValidateExtInstImport(ValidationState_t& _,
   return SPV_SUCCESS;
 }
 
+extern spv_result_t ValidateArmMotionEngineInstruction(ValidationState_t& _,
+                                                       const Instruction* inst);
+
 spv_result_t ValidateExtInstGlslStd450(ValidationState_t& _,
                                        const Instruction* inst) {
   const uint32_t result_type = inst->type_id();
@@ -4502,6 +4505,8 @@ spv_result_t ValidateExtInst(ValidationState_t& _, const Instruction* inst) {
     return ValidateExtInstGraphDebugInfo(_, inst);
   } else if (ext_inst_type == SPV_EXT_INST_TYPE_NONSEMANTIC_DEBUGPRINTF) {
     return ValidateExtInstNonSemanticDebugPrintf(_, inst);
+  } else if (ext_inst_type == SPV_EXT_INST_TYPE_ARM_MOTION_ENGINE_100) {
+    return ValidateArmMotionEngineInstruction(_, inst);
   }
 
   return SPV_SUCCESS;
