@@ -4162,11 +4162,12 @@ spv_result_t ValidateExtInstDebugInfo(ValidationState_t& _,
                             5);
         auto* operand = _.FindDef(inst->word(6));
         if (operand->opcode() != spv::Op::OpVariable &&
+            operand->opcode() != spv::Op::OpUntypedVariableKHR &&
             operand->opcode() != spv::Op::OpFunctionParameter) {
           return _.diag(SPV_ERROR_INVALID_DATA, inst)
                  << GetExtInstName(_, inst) << ": "
                  << "expected operand Variable must be a result id of "
-                    "OpVariable or OpFunctionParameter";
+                    "OpVariable, OpUntypedVariableKHR, or OpFunctionParameter";
         }
 
         CHECK_DEBUG_OPERAND("Expression", CommonDebugInfoDebugExpression, 7);
