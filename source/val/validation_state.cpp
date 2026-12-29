@@ -2770,7 +2770,7 @@ void ValidationState_t::InspectEntryPoint(std::ostringstream& ss,
 
 void ValidationState_t::InspectDebugFunctionDefinition(
     std::ostringstream& ss, const Instruction& function_inst) {
-  assert(function_inst.opcode() == spv::Op::OpFunction);
+  if (function_inst.opcode() != spv::Op::OpFunction) return;
   const uint32_t set_id = ShaderDebugInfoSet();
   const Instruction* debug_func_def = nullptr;
 
