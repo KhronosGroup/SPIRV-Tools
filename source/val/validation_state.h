@@ -1166,7 +1166,7 @@ class ValidationState_t {
   void InspectDebugFunctionDefinition(std::ostringstream& ss,
                                       const Instruction& function_inst);
   void PrintShaderDebugInfoSource(std::ostringstream& ss,
-                                  const Instruction& debug_source,
+                                  uint32_t debug_source_id,
                                   const DebugSourceInfo& source_info);
 };
 

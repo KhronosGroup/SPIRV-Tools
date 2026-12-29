@@ -2607,15 +2607,8 @@ void ValidationState_t::InspectDebugLine(std::ostringstream& ss,
 
   if (!debug_line_inst) return;
 
-  const Instruction* debug_source =
-      FindDef(debug_line_inst->GetOperandAs<uint32_t>(4));
-  if (!debug_source || debug_source->GetOperandAs<uint32_t>(3) !=
-                           NonSemanticShaderDebugInfoDebugSource) {
-    return;
-  }
-
-  auto source_info = GetDebugSourceInfo(*debug_line_inst);
-  PrintShaderDebugInfoSource(ss, *debug_source, source_info);
+  PrintShaderDebugInfoSource(ss, debug_line_inst->GetOperandAs<uint32_t>(4),
+                             GetDebugSourceInfo(*debug_line_inst));
 }
 
 void ValidationState_t::InspectDebugGlobalVariable(
@@ -2639,15 +2632,9 @@ void ValidationState_t::InspectDebugGlobalVariable(
   }
   if (!debug_gloabl_var_inst) return;
 
-  const Instruction* debug_source =
-      FindDef(debug_gloabl_var_inst->GetOperandAs<uint32_t>(6));
-  if (!debug_source || debug_source->GetOperandAs<uint32_t>(3) !=
-                           NonSemanticShaderDebugInfoDebugSource) {
-    return;
-  }
-
-  auto source_info = GetDebugSourceInfo(*debug_gloabl_var_inst);
-  PrintShaderDebugInfoSource(ss, *debug_source, source_info);
+  PrintShaderDebugInfoSource(ss,
+                             debug_gloabl_var_inst->GetOperandAs<uint32_t>(6),
+                             GetDebugSourceInfo(*debug_gloabl_var_inst));
 }
 
 void ValidationState_t::InspectDebugLocalVariable(
@@ -2685,15 +2672,9 @@ void ValidationState_t::InspectDebugLocalVariable(
     return;
   }
 
-  const Instruction* debug_source =
-      FindDef(debug_local_variable->GetOperandAs<uint32_t>(6));
-  if (!debug_source || debug_source->GetOperandAs<uint32_t>(3) !=
-                           NonSemanticShaderDebugInfoDebugSource) {
-    return;
-  }
-
-  auto source_info = GetDebugSourceInfo(*debug_local_variable);
-  PrintShaderDebugInfoSource(ss, *debug_source, source_info);
+  PrintShaderDebugInfoSource(ss,
+                             debug_local_variable->GetOperandAs<uint32_t>(6),
+                             GetDebugSourceInfo(*debug_local_variable));
 }
 
 void ValidationState_t::InspectFunctionCall(
@@ -2801,20 +2782,19 @@ void ValidationState_t::InspectDebugFunctionDefinition(
     return;
   }
 
-  const Instruction* debug_source =
-      FindDef(debug_function->GetOperandAs<uint32_t>(6));
+  PrintShaderDebugInfoSource(ss, debug_function->GetOperandAs<uint32_t>(6),
+                             GetDebugSourceInfo(*debug_function));
+}
+
+void ValidationState_t::PrintShaderDebugInfoSource(
+    std::ostringstream& ss, uint32_t debug_source_id,
+    const DebugSourceInfo& source_info) {
+  const Instruction* debug_source = FindDef(debug_source_id);
   if (!debug_source || debug_source->GetOperandAs<uint32_t>(3) !=
                            NonSemanticShaderDebugInfoDebugSource) {
     return;
   }
 
-  auto source_info = GetDebugSourceInfo(*debug_function);
-  PrintShaderDebugInfoSource(ss, *debug_source, source_info);
-}
-
-void ValidationState_t::PrintShaderDebugInfoSource(
-    std::ostringstream& ss, const Instruction& debug_source,
-    const DebugSourceInfo& source_info) {
   // Line 0 is used when it can't be attributed to any source line
   if (source_info.line_start == 0) return;
 
@@ -2859,25 +2839,25 @@ void ValidationState_t::PrintShaderDebugInfoSource(
   };
 
   const Instruction* file_string =
-      FindDef(debug_source.GetOperandAs<uint32_t>(4));
+      FindDef(debug_source->GetOperandAs<uint32_t>(4));
   ss << "\n  --> " << file_string->GetOperandAs<std::string>(1) << ":"
      << source_info.line_start << ":" << source_info.column_start << '\n';
 
   // The Text operand is optional
-  if (debug_source.operands().size() < 6) return;
+  if (debug_source->operands().size() < 6) return;
 
   add_vertical_line(0);
   ss << '\n';
 
   const Instruction* source_string =
-      FindDef(debug_source.GetOperandAs<uint32_t>(5));
+      FindDef(debug_source->GetOperandAs<uint32_t>(5));
   add_vertical_line(source_info.line_start);
   stream_text(source_string);
 
   const uint32_t set_id = ShaderDebugInfoSet();
 
   // Look for any DebugSourceContinued
-  size_t src_idx = &debug_source - &ordered_instructions()[0] + 1;
+  size_t src_idx = debug_source - &ordered_instructions()[0] + 1;
   for (; src_idx < ordered_instructions().size(); ++src_idx) {
     const Instruction& continued_insn = ordered_instructions()[src_idx];
     if (continued_insn.opcode() != spv::Op::OpExtInst ||
