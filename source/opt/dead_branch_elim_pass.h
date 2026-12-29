@@ -139,11 +139,15 @@ class DeadBranchElimPass : public MemPass {
   // first when running the code.  That is, the one that dominates all of the
   // others.
   //
-  // |start_block_id| must be a block whose innermost containing merge construct
-  // has |merge_block_id| as the merge block.
+  // |start_block_id| must be a target of the header of the selection construct
+  // that has |merge_block_id| as the merge block.  It can be outside of the
+  // construct if the header branches out of it.
   //
   // |loop_merge_id| and |loop_continue_id| are the merge and continue block ids
-  // of the innermost loop containing |start_block_id|.
+  // of the innermost loop containing the selection construct.
+  // |switch_merge_id| is the merge block id of the innermost switch containing
+  // it, as long as there is no loop in between.  A branch to any of them leaves
+  // the selection construct.
   Instruction* FindFirstExitFromSelectionMerge(uint32_t start_block_id,
                                                uint32_t merge_block_id,
                                                uint32_t loop_merge_id,

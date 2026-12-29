@@ -211,11 +211,13 @@ bool DeadBranchElimPass::SimplifyBranch(BasicBlock* block,
       // it is still needed.
       StructuredCFGAnalysis* cfg_analysis =
           context()->GetStructuredCFGAnalysis();
+      // |live_lab_id| can be outside of the selection construct, so look for
+      // the constructs containing |block| instead.
       Instruction* first_break = FindFirstExitFromSelectionMerge(
           live_lab_id, merge_inst->GetSingleWordInOperand(0),
-          cfg_analysis->LoopMergeBlock(live_lab_id),
-          cfg_analysis->LoopContinueBlock(live_lab_id),
-          cfg_analysis->SwitchMergeBlock(live_lab_id));
+          cfg_analysis->LoopMergeBlock(block->id()),
+          cfg_analysis->LoopContinueBlock(block->id()),
+          cfg_analysis->SwitchMergeBlock(block->id()));
 
       AddBranch(live_lab_id, block);
       context()->KillInst(terminator);
@@ -520,7 +522,8 @@ Instruction* DeadBranchElimPass::FindFirstExitFromSelectionMerge(
   // first one.
 
   while (start_block_id != merge_block_id && start_block_id != loop_merge_id &&
-         start_block_id != loop_continue_id) {
+         start_block_id != loop_continue_id &&
+         start_block_id != switch_merge_id) {
     BasicBlock* start_block = context()->get_instr_block(start_block_id);
     Instruction* branch = start_block->terminator();
     uint32_t next_block_id = 0;
@@ -564,9 +567,6 @@ Instruction* DeadBranchElimPass::FindFirstExitFromSelectionMerge(
           //   d. |switch_merge_id|
           //   e. 1 block inside the current region.
           //
-          // Note that because this is a switch, |merge_block_id| must equal
-          // |switch_merge_id|.
-          //
           // This leads to a number of cases of what to do.
           //
           // 1. Does not jump to a block inside of the current construct.  In
@@ -584,7 +584,8 @@ Instruction* DeadBranchElimPass::FindFirstExitFromSelectionMerge(
             uint32_t target = branch->GetSingleWordInOperand(i);
             if (target == merge_block_id) {
               found_break = true;
-            } else if (target != loop_merge_id && target != loop_continue_id) {
+            } else if (target != loop_merge_id && target != loop_continue_id &&
+                       target != switch_merge_id) {
               next_block_id = branch->GetSingleWordInOperand(i);
             }
           }

@@ -3188,6 +3188,197 @@ OpFunctionEnd
   SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
 }
 
+TEST_F(DeadBranchElimTest, BreakFromSwitchInSelectionHeader) {
+  // The live branch of |%case| leaves the switch, so the merge instruction must
+  // be removed and not moved to |%switch_merge|.
+  const std::string text = R"(
+; CHECK: OpSelectionMerge [[outer_merge:%\w+]] None
+; CHECK: OpSelectionMerge [[switch_merge:%\w+]] None
+; CHECK-NEXT: OpSwitch
+; CHECK: OpBranch [[switch_merge]]
+; CHECK: [[switch_merge]] = OpLabel
+; CHECK-NEXT: OpBranchConditional {{%\w+}} {{%\w+}} [[outer_merge]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+ %undef_bool = OpUndef %bool
+  %undef_int = OpUndef %int
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpSelectionMerge %outer_merge None
+               OpBranchConditional %undef_bool %switch %outer_merge
+     %switch = OpLabel
+               OpSelectionMerge %switch_merge None
+               OpSwitch %undef_int %switch_merge 0 %case
+       %case = OpLabel
+               OpSelectionMerge %case_merge None
+               OpBranchConditional %true %switch_merge %case_merge
+ %case_merge = OpLabel
+               OpBranch %switch_merge
+%switch_merge = OpLabel
+               OpBranchConditional %undef_bool %then %outer_merge
+       %then = OpLabel
+               OpBranch %outer_merge
+%outer_merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_UNIVERSAL_1_6);
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
+TEST_F(DeadBranchElimTest, BreakFromSwitchInsideSelection) {
+  // Same as above, but the switch is left from a block in the selection.
+  const std::string text = R"(
+; CHECK: OpSelectionMerge [[outer_merge:%\w+]] None
+; CHECK: OpSelectionMerge [[switch_merge:%\w+]] None
+; CHECK-NEXT: OpSwitch
+; CHECK: OpBranch [[switch_merge]]
+; CHECK: [[switch_merge]] = OpLabel
+; CHECK-NEXT: OpBranchConditional {{%\w+}} {{%\w+}} [[outer_merge]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+ %undef_bool = OpUndef %bool
+  %undef_int = OpUndef %int
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpSelectionMerge %outer_merge None
+               OpBranchConditional %undef_bool %switch %outer_merge
+     %switch = OpLabel
+               OpSelectionMerge %switch_merge None
+               OpSwitch %undef_int %switch_merge 0 %case
+       %case = OpLabel
+               OpSelectionMerge %case_merge None
+               OpBranchConditional %true %break %case_merge
+      %break = OpLabel
+               OpBranch %switch_merge
+ %case_merge = OpLabel
+               OpBranch %switch_merge
+%switch_merge = OpLabel
+               OpBranchConditional %undef_bool %then %outer_merge
+       %then = OpLabel
+               OpBranch %outer_merge
+%outer_merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_UNIVERSAL_1_6);
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
+TEST_F(DeadBranchElimTest, BreakFromSwitchInTwoSelectionHeaders) {
+  // Moving the merge instruction of one case to |%switch_merge| caused an
+  // infinite loop when the other one was simplified.
+  const std::string text = R"(
+; CHECK: OpSelectionMerge [[outer_merge:%\w+]] None
+; CHECK: OpSelectionMerge [[switch_merge:%\w+]] None
+; CHECK-NEXT: OpSwitch
+; CHECK: OpBranch [[switch_merge]]
+; CHECK: [[switch_merge]] = OpLabel
+; CHECK-NEXT: OpBranchConditional {{%\w+}} {{%\w+}} [[outer_merge]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+ %undef_bool = OpUndef %bool
+  %undef_int = OpUndef %int
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpSelectionMerge %outer_merge None
+               OpBranchConditional %undef_bool %switch %outer_merge
+     %switch = OpLabel
+               OpSelectionMerge %switch_merge None
+               OpSwitch %undef_int %switch_merge 0 %case1 1 %case2
+      %case1 = OpLabel
+               OpSelectionMerge %case1_merge None
+               OpBranchConditional %true %switch_merge %case1_merge
+%case1_merge = OpLabel
+               OpBranch %switch_merge
+      %case2 = OpLabel
+               OpSelectionMerge %case2_merge None
+               OpBranchConditional %true %switch_merge %case2_merge
+%case2_merge = OpLabel
+               OpBranch %switch_merge
+%switch_merge = OpLabel
+               OpBranchConditional %undef_bool %then %outer_merge
+       %then = OpLabel
+               OpBranch %outer_merge
+%outer_merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_UNIVERSAL_1_6);
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
+TEST_F(DeadBranchElimTest, BreakFromLoopInSelectionHeader) {
+  // The live branch of |%body| leaves the loop, so the merge instruction must
+  // be removed and not moved to |%loop_merge|.
+  const std::string text = R"(
+; CHECK: OpSelectionMerge [[outer_merge:%\w+]] None
+; CHECK: OpLoopMerge [[loop_merge:%\w+]]
+; CHECK: OpBranch [[loop_merge]]
+; CHECK: [[loop_merge]] = OpLabel
+; CHECK-NEXT: OpBranchConditional {{%\w+}} {{%\w+}} [[outer_merge]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+ %undef_bool = OpUndef %bool
+  %undef_int = OpUndef %int
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpSelectionMerge %outer_merge None
+               OpBranchConditional %undef_bool %loop %outer_merge
+       %loop = OpLabel
+               OpLoopMerge %loop_merge %continue None
+               OpBranch %body
+       %body = OpLabel
+               OpSelectionMerge %body_merge None
+               OpBranchConditional %true %loop_merge %body_merge
+ %body_merge = OpLabel
+               OpBranch %continue
+   %continue = OpLabel
+               OpBranch %loop
+ %loop_merge = OpLabel
+               OpBranchConditional %undef_bool %then %outer_merge
+       %then = OpLabel
+               OpBranch %outer_merge
+%outer_merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_UNIVERSAL_1_6);
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
 TEST_F(DeadBranchElimTest, DebugInformation) {
   const std::string text = R"(
 OpCapability Shader
