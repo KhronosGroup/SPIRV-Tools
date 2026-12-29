@@ -1400,4 +1400,41 @@ TEST_F(EliminateDeadMemberTest, KeepUntypedAccessChainBaseTypeMembers) {
   SinglePassRunAndMatch<opt::EliminateDeadMembersPass>(text, true);
 }
 
+TEST_F(EliminateDeadMemberTest, KeepCopyMemoryTypeFromUntypedTarget) {
+  // The target of the copy is an untyped pointer, so the copied type comes from
+  // the typed source and the struct must keep both members.
+  const std::string text = R"(
+; CHECK: [[uint:%\w+]] = OpTypeInt 32 0
+; CHECK: %block = OpTypeStruct [[uint]] [[uint]]
+               OpCapability Shader
+               OpCapability UntypedPointersKHR
+               OpCapability WorkgroupMemoryExplicitLayoutKHR
+               OpExtension "SPV_KHR_untyped_pointers"
+               OpExtension "SPV_KHR_workgroup_memory_explicit_layout"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %dst %src
+               OpExecutionMode %main LocalSize 1 1 1
+               OpName %block "block"
+               OpDecorate %block Block
+               OpMemberDecorate %block 0 Offset 0
+               OpMemberDecorate %block 1 Offset 4
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+      %block = OpTypeStruct %uint %uint
+       %uptr = OpTypeUntypedPointerKHR Workgroup
+        %ptr = OpTypePointer Workgroup %block
+        %dst = OpUntypedVariableKHR %uptr Workgroup %block
+        %src = OpVariable %ptr Workgroup
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+               OpCopyMemory %dst %src
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SetTargetEnv(SPV_ENV_VULKAN_1_3);
+  SinglePassRunAndMatch<opt::EliminateDeadMembersPass>(text, true);
+}
+
 }  // namespace
