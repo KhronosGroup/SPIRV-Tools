@@ -9372,6 +9372,44 @@ OpFunctionEnd
   SinglePassRunAndMatch<AggressiveDCEPass>(spirv, true);
 }
 
+TEST_F(AggressiveDCETest, UnreachableContinueUsesIdFromRemovedBlock) {
+  // The block |%dead| is removed, but the continue target is not, even though
+  // it is unreachable as well.
+  const std::string text = R"(
+; CHECK: [[undef:%\w+]] = OpUndef %bool
+; CHECK: OpLoopMerge [[merge:%\w+]] [[cont:%\w+]] None
+; CHECK-NOT: OpLogicalNot
+; CHECK: [[cont]] = OpLabel
+; CHECK-NEXT: OpBranchConditional [[undef]] {{%\w+}} [[merge]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpBranch %header
+     %header = OpLabel
+               OpLoopMerge %merge %continue None
+               OpBranch %body
+       %body = OpLabel
+               OpReturn
+       %dead = OpLabel
+       %cond = OpLogicalNot %bool %true
+               OpBranch %continue
+   %continue = OpLabel
+               OpBranchConditional %cond %header %merge
+      %merge = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<AggressiveDCEPass>(text, true);
+}
+
 }  // namespace
 }  // namespace opt
 }  // namespace spvtools

@@ -432,6 +432,67 @@ void MemPass::RemoveBlock(Function::iterator* bi) {
   *bi = bi->Erase();
 }
 
+bool MemPass::RemoveUsesOfUnreachableIds(
+    Function* func, const std::unordered_set<BasicBlock*>& reachable_blocks) {
+  // Instructions with a result that will not be available.
+  std::vector<Instruction*> worklist;
+  // Instructions from the blocks in |reachable_blocks| that have to be removed.
+  std::vector<Instruction*> to_kill;
+  std::unordered_set<Instruction*> seen;
+  for (auto& block : *func) {
+    if (reachable_blocks.count(&block) != 0) {
+      // If all predecessors of the block are removed, then there is nothing
+      // left in the OpPhi instructions.
+      block.ForEachPhiInst([&worklist, &to_kill](Instruction* phi) {
+        if (phi->NumInOperands() == 0) {
+          to_kill.push_back(phi);
+          worklist.push_back(phi);
+        }
+      });
+      continue;
+    }
+    for (auto& inst : block) {
+      if (inst.HasResultId()) worklist.push_back(&inst);
+    }
+  }
+
+  while (!worklist.empty()) {
+    Instruction* inst = worklist.back();
+    worklist.pop_back();
+
+    std::vector<std::pair<Instruction*, uint32_t>> uses;
+    get_def_use_mgr()->ForEachUse(
+        inst, [&uses, &reachable_blocks, this](Instruction* user,
+                                               uint32_t operand_index) {
+          BasicBlock* block = context()->get_instr_block(user);
+          if (block != nullptr && reachable_blocks.count(block) != 0) {
+            uses.emplace_back(user, operand_index);
+          }
+        });
+
+    for (auto& use : uses) {
+      Instruction* user = use.first;
+      if (user->opcode() == spv::Op::OpPhi || user->IsBlockTerminator()) {
+        // These instructions are needed for the control flow to be valid.
+        uint32_t undef_id = Type2Undef(inst->type_id());
+        if (undef_id == 0) return false;
+        context()->ForgetUses(user);
+        user->SetOperand(use.second, {undef_id});
+        context()->AnalyzeUses(user);
+      } else if (seen.insert(user).second) {
+        // The definition doesn't dominate |user|, so |user| is never executed.
+        to_kill.push_back(user);
+        if (user->HasResultId()) worklist.push_back(user);
+      }
+    }
+  }
+
+  for (Instruction* inst : to_kill) {
+    context()->KillInst(inst);
+  }
+  return true;
+}
+
 Pass::Status MemPass::RemoveUnreachableBlocks(Function* func) {
   if (func->IsDeclaration()) return Status::SuccessWithoutChange;
   bool modified = false;
@@ -484,6 +545,12 @@ Pass::Status MemPass::RemoveUnreachableBlocks(Function* func) {
           return RemovePhiOperands(phi, reachable_blocks);
         });
     if (!success) return Status::Failure;
+  }
+
+  // Merge blocks and continue targets are kept even if there is no path to
+  // them. They can use ids from the blocks that are about to be removed.
+  if (!RemoveUsesOfUnreachableIds(func, reachable_blocks)) {
+    return Status::Failure;
   }
 
   // Erase unreachable blocks.

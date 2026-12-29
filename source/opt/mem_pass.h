@@ -154,6 +154,15 @@ class MemPass : public Pass {
       Instruction* phi,
       const std::unordered_set<BasicBlock*>& reachable_blocks);
 
+  // Removes the uses of ids defined in blocks of |func| that are not in
+  // |reachable_blocks| from the blocks that are.  Must be called after
+  // |RemovePhiOperands|, so the remaining uses are in blocks that are never
+  // executed.  OpPhi instructions without operands are removed as well.  Uses
+  // in OpPhi and block terminators are replaced with OpUndef, other
+  // instructions are removed. Returns false if it fails.
+  bool RemoveUsesOfUnreachableIds(
+      Function* func, const std::unordered_set<BasicBlock*>& reachable_blocks);
+
   // Map from type to undef
   std::unordered_map<uint32_t, uint32_t> type2undefs_;
 };
