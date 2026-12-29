@@ -14,7 +14,11 @@
 
 #include "source/opt/const_folding_rules.h"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <optional>
+#include <type_traits>
 
 #include "source/opt/fold.h"
 #include "source/opt/ir_context.h"
@@ -2343,6 +2347,128 @@ const analysis::Constant* FoldScalarUConvert(
   uint64_t value = a->GetZeroExtendedValue();
   return const_mgr->GenerateIntegerConstant(integer_type, value);
 }
+
+// Returns a folding rule for GLSL.std.450 normalized pack instructions
+// (PackSnorm4x8, PackUnorm4x8, PackSnorm2x16, PackUnorm2x16).
+template <typename IntT, uint32_t Count>
+ConstantFoldingRule FoldPackNorm() {
+  static_assert(sizeof(IntT) * Count == 4, "Packed size must be 32 bits.");
+  return [](IRContext* context, Instruction* inst,
+            const std::vector<const analysis::Constant*>& constants)
+             -> const analysis::Constant* {
+    if (!inst->IsFloatingPointFoldingAllowed()) {
+      return nullptr;
+    }
+    assert(constants.size() == 2);
+    const analysis::Constant* arg = constants[1];
+    if (arg == nullptr) {
+      return nullptr;
+    }
+
+    analysis::ConstantManager* const_mgr = context->get_constant_mgr();
+    analysis::TypeManager* type_mgr = context->get_type_mgr();
+    const analysis::Integer* result_type =
+        type_mgr->GetType(inst->type_id())->AsInteger();
+    const analysis::Vector* vec_type = arg->type()->AsVector();
+    if (result_type == nullptr || result_type->width() != 32 ||
+        vec_type == nullptr || vec_type->element_count() != Count) {
+      return nullptr;
+    }
+    const analysis::Float* elem_type = vec_type->element_type()->AsFloat();
+    if (elem_type == nullptr || elem_type->width() != 32) {
+      return nullptr;
+    }
+
+    std::vector<const analysis::Constant*> components =
+        arg->GetVectorComponents(const_mgr);
+    if (components.size() != Count) {
+      return nullptr;
+    }
+
+    constexpr float kMin = std::is_signed<IntT>::value ? -1.0f : 0.0f;
+    constexpr float kScale =
+        static_cast<float>(std::numeric_limits<IntT>::max());
+    constexpr uint32_t kBitsPerElem = sizeof(IntT) * 8;
+    using UIntT = typename std::make_unsigned<IntT>::type;
+
+    uint32_t packed = 0;
+    for (uint32_t i = 0; i < Count; ++i) {
+      if (components[i] == nullptr) {
+        return nullptr;
+      }
+      float c = components[i]->GetFloat();
+      if (std::isnan(c)) {
+        return nullptr;
+      }
+      float clamped = std::clamp(c, kMin, 1.0f);
+      IntT quantized = static_cast<IntT>(std::round(clamped * kScale));
+      packed |= static_cast<uint32_t>(static_cast<UIntT>(quantized))
+                << (i * kBitsPerElem);
+    }
+
+    return const_mgr->GenerateIntegerConstant(result_type, packed);
+  };
+}
+
+// Returns a folding rule for GLSL.std.450 normalized unpack instructions
+// (UnpackSnorm4x8, UnpackUnorm4x8, UnpackSnorm2x16, UnpackUnorm2x16).
+template <typename IntT, uint32_t Count>
+ConstantFoldingRule FoldUnpackNorm() {
+  static_assert(sizeof(IntT) * Count == 4, "Packed size must be 32 bits.");
+  return [](IRContext* context, Instruction* inst,
+            const std::vector<const analysis::Constant*>& constants)
+             -> const analysis::Constant* {
+    if (!inst->IsFloatingPointFoldingAllowed()) {
+      return nullptr;
+    }
+    assert(constants.size() == 2);
+    const analysis::Constant* arg = constants[1];
+    if (arg == nullptr) {
+      return nullptr;
+    }
+
+    analysis::ConstantManager* const_mgr = context->get_constant_mgr();
+    analysis::TypeManager* type_mgr = context->get_type_mgr();
+    const analysis::Integer* arg_type = arg->type()->AsInteger();
+    const analysis::Vector* vec_type =
+        type_mgr->GetType(inst->type_id())->AsVector();
+    if (arg_type == nullptr || arg_type->width() != 32 || vec_type == nullptr ||
+        vec_type->element_count() != Count) {
+      return nullptr;
+    }
+    const analysis::Float* elem_type = vec_type->element_type()->AsFloat();
+    if (elem_type == nullptr || elem_type->width() != 32) {
+      return nullptr;
+    }
+
+    constexpr float kScale =
+        static_cast<float>(std::numeric_limits<IntT>::max());
+    constexpr uint32_t kBitsPerElem = sizeof(IntT) * 8;
+    using UIntT = typename std::make_unsigned<IntT>::type;
+
+    uint32_t packed = static_cast<uint32_t>(arg->GetZeroExtendedValue());
+    std::vector<uint32_t> component_ids;
+    component_ids.reserve(Count);
+    for (uint32_t i = 0; i < Count; ++i) {
+      UIntT raw = static_cast<UIntT>(packed >> (i * kBitsPerElem));
+      IntT f = static_cast<IntT>(raw);
+      float val = static_cast<float>(f) / kScale;
+      if constexpr (std::is_signed<IntT>::value) {
+        val = std::clamp(val, -1.0f, 1.0f);
+      }
+      utils::FloatProxy<float> result(val);
+      const analysis::Constant* comp =
+          const_mgr->GetConstant(elem_type, result.GetWords());
+      Instruction* def = const_mgr->GetDefiningInstruction(comp);
+      if (def == nullptr) {
+        return nullptr;
+      }
+      component_ids.push_back(def->result_id());
+    }
+
+    return const_mgr->GetConstant(vec_type, component_ids);
+  };
+}
 }  // namespace
 
 void ConstantFoldingRules::AddFoldingRules() {
@@ -2686,6 +2812,22 @@ void ConstantFoldingRules::AddFoldingRules() {
               }
               return bit;
             })));
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450PackSnorm4x8}].push_back(
+        FoldPackNorm<int8_t, 4>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450PackUnorm4x8}].push_back(
+        FoldPackNorm<uint8_t, 4>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450PackSnorm2x16}].push_back(
+        FoldPackNorm<int16_t, 2>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450PackUnorm2x16}].push_back(
+        FoldPackNorm<uint16_t, 2>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UnpackSnorm2x16}].push_back(
+        FoldUnpackNorm<int16_t, 2>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UnpackUnorm2x16}].push_back(
+        FoldUnpackNorm<uint16_t, 2>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UnpackSnorm4x8}].push_back(
+        FoldUnpackNorm<int8_t, 4>());
+    ext_rules_[{ext_inst_glslstd450_id, GLSLstd450UnpackUnorm4x8}].push_back(
+        FoldUnpackNorm<uint8_t, 4>());
   }
 }
 }  // namespace opt
