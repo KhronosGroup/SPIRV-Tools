@@ -80,8 +80,12 @@ class DeadBranchElimPass : public MemPass {
   // It is careful not to eliminate backedges even if they are dead, but the
   // header is live. Likewise, unreachable merge blocks named in live merge
   // instruction must be retained (though they may be clobbered).
-  bool MarkLiveBlocks(Function* func,
-                      std::unordered_set<BasicBlock*>* live_blocks);
+  //
+  // Records the ids of headers with simplified branches and of their original
+  // merge blocks in |simplified_merges|.
+  bool MarkLiveBlocks(
+      Function* func, std::unordered_set<BasicBlock*>* live_blocks,
+      std::unordered_map<uint32_t, uint32_t>* simplified_merges);
 
   // Checks for unreachable merge and continue blocks with live headers; those
   // blocks must be retained. Continues are tracked separately so that a live
@@ -95,6 +99,24 @@ class DeadBranchElimPass : public MemPass {
       std::unordered_set<BasicBlock*>* unreachable_merges,
       std::unordered_map<BasicBlock*, BasicBlock*>* unreachable_continues);
 
+  // Returns true if |block_id| is in the continue construct of the innermost
+  // loop containing it.
+  bool IsInLoopContinueConstruct(uint32_t block_id);
+
+  // Returns the blocks from |unreachable_merges| that must end with a branch
+  // together with the ids of the blocks they have to branch to.
+  //
+  // The block with the back edge must structurally post dominate the continue
+  // target.  This means that no merge block in a continue construct can end
+  // with OpUnreachable, even if it is the merge block of an infinite loop.  It
+  // must leave the innermost construct containing it, or be the back edge
+  // itself.
+  std::vector<std::pair<BasicBlock*, uint32_t>> FindUnreachableMergeTargets(
+      Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
+      const std::unordered_set<BasicBlock*>& unreachable_merges,
+      const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+      const std::unordered_map<uint32_t, uint32_t>& simplified_merges);
+
   // Fix phis in reachable blocks so that only live (or unremovable) incoming
   // edges are present. If the block now only has a single live incoming edge,
   // remove the phi and replace its uses with its data input. If the single
@@ -107,16 +129,21 @@ class DeadBranchElimPass : public MemPass {
   //
   // |unreachable_continues| maps continue targets that cannot be reached to
   // merge instruction that declares them.
+  //
+  // |unreachable_merge_targets| are unreachable merge blocks and the ids of the
+  // blocks they will branch to.  Phis in these blocks take an undef value.
   Pass::Status FixPhiNodesInLiveBlocks(
       Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
-      const std::unordered_map<BasicBlock*, BasicBlock*>&
-          unreachable_continues);
+      const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+      const std::vector<std::pair<BasicBlock*, uint32_t>>&
+          unreachable_merge_targets);
 
   // Erases dead blocks. Any block captured in |unreachable_merges| or
   // |unreachable_continues| is a dead block that is required to remain due to
   // a live merge instruction in the corresponding header. These blocks will
   // have their instructions clobbered and will become a label and terminator.
-  // Unreachable merge blocks are terminated by OpUnreachable, while
+  // Unreachable merge blocks are terminated by OpUnreachable, or by an
+  // unconditional branch if they are in |unreachable_merge_targets|, while
   // unreachable continue blocks are terminated by an unconditional branch to
   // the header. Otherwise, blocks are dead if not explicitly captured in
   // |live_blocks| and are totally removed.
@@ -126,8 +153,9 @@ class DeadBranchElimPass : public MemPass {
   bool EraseDeadBlocks(
       Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
       const std::unordered_set<BasicBlock*>& unreachable_merges,
-      const std::unordered_map<BasicBlock*, BasicBlock*>&
-          unreachable_continues);
+      const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+      const std::vector<std::pair<BasicBlock*, uint32_t>>&
+          unreachable_merge_targets);
 
   // Reorders blocks in reachable functions so that they satisfy dominator
   // block ordering rules.

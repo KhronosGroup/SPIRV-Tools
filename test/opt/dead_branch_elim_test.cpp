@@ -3437,6 +3437,106 @@ OpFunctionEnd
   EXPECT_EQ(expected, optimized_asm);
 }
 
+TEST_F(DeadBranchElimTest, KeepBackEdgeInUnreachableMerge) {
+  // |%latch| is the merge block of an infinite loop, but the outer loop needs
+  // the back edge.
+  const std::string text = R"(
+; CHECK: OpBranch [[outer:%\w+]]
+; CHECK: [[outer]] = OpLabel
+; CHECK-NEXT: OpLoopMerge [[exit:%\w+]] [[inner:%\w+]] None
+; CHECK-NEXT: OpBranch [[inner]]
+; CHECK: [[inner]] = OpLabel
+; CHECK-NEXT: OpLoopMerge [[latch:%\w+]] [[inner]] None
+; CHECK-NEXT: OpBranch [[inner]]
+; CHECK: [[latch]] = OpLabel
+; CHECK-NEXT: OpBranch [[outer]]
+; CHECK: [[exit]] = OpLabel
+; CHECK-NEXT: OpUnreachable
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+       %true = OpConstantTrue %bool
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+               OpBranch %outer
+      %outer = OpLabel
+               OpLoopMerge %exit %inner None
+               OpBranch %inner
+      %inner = OpLabel
+               OpLoopMerge %latch %inner None
+               OpBranch %inner
+      %latch = OpLabel
+       %cond = OpLogicalNot %bool %true
+               OpBranchConditional %cond %outer %exit
+       %exit = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
+TEST_F(DeadBranchElimTest, UnreachableMergeInSelectionInContinue) {
+  // |%latch| must structurally post dominate |%continue|, so the merge block of
+  // the infinite loop must branch to it.
+  const std::string text = R"(
+; CHECK: [[undef:%\w+]] = OpUndef %int
+; CHECK: OpBranch [[header:%\w+]]
+; CHECK: [[header]] = OpLabel
+; CHECK-NEXT: OpPhi
+; CHECK-NEXT: OpLoopMerge {{%\w+}} [[cont:%\w+]] None
+; CHECK: [[cont]] = OpLabel
+; CHECK-NEXT: OpSelectionMerge [[latch:%\w+]] None
+; CHECK-NEXT: OpBranchConditional {{%\w+}} [[inf:%\w+]] [[latch]]
+; CHECK: [[inf]] = OpLabel
+; CHECK-NEXT: OpLoopMerge [[inf_merge:%\w+]] [[inf]] None
+; CHECK: [[inf_merge]] = OpLabel
+; CHECK-NEXT: OpBranch [[latch]]
+; CHECK: [[latch]] = OpLabel
+; CHECK-NEXT: OpPhi %int %int_0 [[cont]] [[undef]] [[inf_merge]]
+; CHECK-NEXT: OpBranch [[header]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+       %cond = OpUndef %bool
+               OpBranch %header
+     %header = OpLabel
+          %i = OpPhi %int %int_1 %entry %next %latch
+               OpLoopMerge %exit %continue None
+               OpBranchConditional %cond %continue %exit
+   %continue = OpLabel
+               OpSelectionMerge %latch None
+               OpBranchConditional %cond %infinite %latch
+   %infinite = OpLabel
+               OpLoopMerge %infinite_merge %infinite None
+               OpBranch %infinite
+%infinite_merge = OpLabel
+        %sum = OpIAdd %int %i %int_1
+               OpBranch %latch
+      %latch = OpLabel
+       %next = OpPhi %int %int_0 %continue %sum %infinite_merge
+               OpBranch %header
+       %exit = OpLabel
+               OpReturn
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<DeadBranchElimPass>(text, true);
+}
+
 // TODO(greg-lunarg): Add tests to verify handling of these cases:
 //
 //    More complex control flow

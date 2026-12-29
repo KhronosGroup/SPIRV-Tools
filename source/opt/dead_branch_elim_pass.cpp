@@ -89,7 +89,8 @@ BasicBlock* DeadBranchElimPass::GetParentBlock(uint32_t id) {
 }
 
 bool DeadBranchElimPass::MarkLiveBlocks(
-    Function* func, std::unordered_set<BasicBlock*>* live_blocks) {
+    Function* func, std::unordered_set<BasicBlock*>* live_blocks,
+    std::unordered_map<uint32_t, uint32_t>* simplified_merges) {
   std::vector<std::pair<BasicBlock*, uint32_t>> conditions_to_simplify;
   std::unordered_set<BasicBlock*> blocks_with_backedge;
   std::vector<BasicBlock*> stack;
@@ -180,6 +181,9 @@ bool DeadBranchElimPass::MarkLiveBlocks(
   // contain them.
   for (auto b = conditions_to_simplify.rbegin();
        b != conditions_to_simplify.rend(); ++b) {
+    if (uint32_t merge_id = b->first->MergeBlockIdIfAny()) {
+      (*simplified_merges)[b->first->id()] = merge_id;
+    }
     modified |= SimplifyBranch(b->first, b->second);
   }
 
@@ -255,9 +259,89 @@ void DeadBranchElimPass::MarkUnreachableStructuredTargets(
   }
 }
 
+bool DeadBranchElimPass::IsInLoopContinueConstruct(uint32_t block_id) {
+  StructuredCFGAnalysis* cfg_analysis = context()->GetStructuredCFGAnalysis();
+  const uint32_t cont_id = cfg_analysis->LoopContinueBlock(block_id);
+  // The analysis considers the header of a single block loop to be in its own
+  // continue construct.  The merge block is in the same construct as the
+  // header, so check it instead.
+  BasicBlock* block = GetParentBlock(block_id);
+  while (block->ContinueBlockIdIfAny() == block->id()) {
+    block = GetParentBlock(block->MergeBlockId());
+    if (block->id() == cont_id) return false;
+  }
+  return cfg_analysis->IsInContainingLoopsContinueConstruct(block->id());
+}
+
+std::vector<std::pair<BasicBlock*, uint32_t>>
+DeadBranchElimPass::FindUnreachableMergeTargets(
+    Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
+    const std::unordered_set<BasicBlock*>& unreachable_merges,
+    const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+    const std::unordered_map<uint32_t, uint32_t>& simplified_merges) {
+  std::vector<std::pair<BasicBlock*, uint32_t>> targets;
+  if (unreachable_merges.empty()) return targets;
+
+  StructuredCFGAnalysis* cfg_analysis = context()->GetStructuredCFGAnalysis();
+  auto is_in_continue = [cfg_analysis, this](uint32_t id) {
+    for (; cfg_analysis->ContainingLoop(id) != 0;
+         id = cfg_analysis->ContainingLoop(id)) {
+      if (IsInLoopContinueConstruct(id)) return true;
+    }
+    return false;
+  };
+
+  // Merge blocks of the constructs that are left after simplifying branches.
+  std::unordered_set<uint32_t> live_merges;
+  for (auto& block : *func) {
+    if (!unreachable_merges.count(&block) ||
+        unreachable_continues.count(&block) || !is_in_continue(block.id())) {
+      continue;
+    }
+
+    if (live_merges.empty()) {
+      for (BasicBlock* live_block : live_blocks) {
+        live_merges.insert(live_block->MergeBlockIdIfAny());
+      }
+    }
+
+    // Find the innermost selection construct containing |block|.  If the header
+    // was simplified, the construct either does not exist anymore, or it starts
+    // later, but has the same merge block.
+    const uint32_t loop_id = cfg_analysis->ContainingLoop(block.id());
+    uint32_t target_id = 0;
+    for (uint32_t header_id = cfg_analysis->ContainingConstruct(block.id());
+         header_id != loop_id && target_id == 0;
+         header_id = cfg_analysis->ContainingConstruct(header_id)) {
+      target_id = GetParentBlock(header_id)->MergeBlockIdIfAny();
+      auto simplified = simplified_merges.find(header_id);
+      if (target_id == 0 && simplified != simplified_merges.end() &&
+          live_merges.count(simplified->second)) {
+        target_id = simplified->second;
+      }
+    }
+    if (target_id == 0) {
+      // Either the back edge, or a break if |block| is in the body of a loop
+      // that is nested in a continue construct.
+      target_id = IsInLoopContinueConstruct(block.id())
+                      ? loop_id
+                      : GetParentBlock(loop_id)->MergeBlockId();
+    }
+    targets.emplace_back(&block, target_id);
+  }
+  return targets;
+}
+
 Pass::Status DeadBranchElimPass::FixPhiNodesInLiveBlocks(
     Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
-    const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues) {
+    const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+    const std::vector<std::pair<BasicBlock*, uint32_t>>&
+        unreachable_merge_targets) {
+  std::unordered_map<uint32_t, std::vector<BasicBlock*>> unreachable_preds;
+  for (const auto& merge_target : unreachable_merge_targets) {
+    unreachable_preds[merge_target.second].push_back(merge_target.first);
+  }
+
   bool modified = false;
   for (auto& block : *func) {
     if (live_blocks.count(&block)) {
@@ -318,6 +402,21 @@ Pass::Status DeadBranchElimPass::FixPhiNodesInLiveBlocks(
           }
         }
 
+        // Add the edges from unreachable merge blocks.  Existing entries for
+        // them were removed above.
+        for (BasicBlock* merge_block : unreachable_preds[block.id()]) {
+          uint32_t undef_id = Type2Undef(inst->type_id());
+          if (undef_id == 0) {
+            return Status::Failure;
+          }
+          operands.emplace_back(SPV_OPERAND_TYPE_ID,
+                                std::initializer_list<uint32_t>{undef_id});
+          operands.emplace_back(
+              SPV_OPERAND_TYPE_ID,
+              std::initializer_list<uint32_t>{merge_block->id()});
+          changed = true;
+        }
+
         if (changed) {
           modified = true;
           uint32_t continue_id = block.ContinueBlockIdIfAny();
@@ -374,7 +473,11 @@ Pass::Status DeadBranchElimPass::FixPhiNodesInLiveBlocks(
 bool DeadBranchElimPass::EraseDeadBlocks(
     Function* func, const std::unordered_set<BasicBlock*>& live_blocks,
     const std::unordered_set<BasicBlock*>& unreachable_merges,
-    const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues) {
+    const std::unordered_map<BasicBlock*, BasicBlock*>& unreachable_continues,
+    const std::vector<std::pair<BasicBlock*, uint32_t>>&
+        unreachable_merge_targets) {
+  std::unordered_map<BasicBlock*, uint32_t> merge_targets(
+      unreachable_merge_targets.begin(), unreachable_merge_targets.end());
   bool modified = false;
   for (auto ebi = func->begin(); ebi != func->end();) {
     if (unreachable_continues.count(&*ebi)) {
@@ -391,6 +494,17 @@ bool DeadBranchElimPass::EraseDeadBlocks(
             std::initializer_list<Operand>{{SPV_OPERAND_TYPE_ID, {cont_id}}}));
         get_def_use_mgr()->AnalyzeInstUse(&*ebi->tail());
         context()->set_instr_block(&*ebi->tail(), &*ebi);
+        modified = true;
+      }
+      ++ebi;
+    } else if (merge_targets.count(&*ebi)) {
+      uint32_t target_id = merge_targets[&*ebi];
+      if (ebi->begin() != ebi->tail() ||
+          ebi->terminator()->opcode() != spv::Op::OpBranch ||
+          ebi->terminator()->GetSingleWordInOperand(0u) != target_id) {
+        // Make unreachable, but leave the label.
+        KillAllInsts(&*ebi, false);
+        AddBranch(target_id, &*ebi);
         modified = true;
       }
       ++ebi;
@@ -428,14 +542,18 @@ Pass::Status DeadBranchElimPass::EliminateDeadBranches(Function* func) {
 
   bool modified = false;
   std::unordered_set<BasicBlock*> live_blocks;
-  modified |= MarkLiveBlocks(func, &live_blocks);
+  std::unordered_map<uint32_t, uint32_t> simplified_merges;
+  modified |= MarkLiveBlocks(func, &live_blocks, &simplified_merges);
 
   std::unordered_set<BasicBlock*> unreachable_merges;
   std::unordered_map<BasicBlock*, BasicBlock*> unreachable_continues;
   MarkUnreachableStructuredTargets(live_blocks, &unreachable_merges,
                                    &unreachable_continues);
-  auto phi_status =
-      FixPhiNodesInLiveBlocks(func, live_blocks, unreachable_continues);
+  const auto unreachable_merge_targets =
+      FindUnreachableMergeTargets(func, live_blocks, unreachable_merges,
+                                  unreachable_continues, simplified_merges);
+  auto phi_status = FixPhiNodesInLiveBlocks(
+      func, live_blocks, unreachable_continues, unreachable_merge_targets);
   if (phi_status == Status::Failure) {
     return Status::Failure;
   }
@@ -443,7 +561,7 @@ Pass::Status DeadBranchElimPass::EliminateDeadBranches(Function* func) {
     modified = true;
   }
   modified |= EraseDeadBlocks(func, live_blocks, unreachable_merges,
-                              unreachable_continues);
+                              unreachable_continues, unreachable_merge_targets);
 
   return modified ? Status::SuccessWithChange : Status::SuccessWithoutChange;
 }

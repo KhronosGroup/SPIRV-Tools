@@ -287,7 +287,7 @@ class MergeReturnPass : public MemPass {
 
   // Returns true if |function| has an unreachable block that is not a continue
   // target that simply branches back to the header, or a merge block containing
-  // 1 instruction which is OpUnreachable.
+  // 1 instruction which is OpUnreachable, or OpBranch in a continue construct.
   bool HasNontrivialUnreachableBlocks(Function* function);
 
   // A stack used to keep track of the break and current control flow construct

@@ -1405,6 +1405,46 @@ OpFunctionEnd
   EXPECT_TRUE(messages.empty());
 }
 
+TEST_F(MergeReturnPassTest, UnreachableMergeWithBackEdge) {
+  // The merge block of the infinite loop in the continue construct is
+  // unreachable, but it can't end with OpUnreachable.
+  const std::string text = R"(
+; CHECK: OpLoopMerge [[exit:%\w+]] [[inner:%\w+]] None
+; CHECK: [[inner]] = OpLabel
+; CHECK-NEXT: OpLoopMerge [[latch:%\w+]] [[inner]] None
+; CHECK: [[latch]] = OpLabel
+; CHECK-NEXT: OpBranch
+; CHECK: OpReturn
+; CHECK-NOT: OpReturn
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "main"
+               OpExecutionMode %main OriginUpperLeft
+       %void = OpTypeVoid
+       %bool = OpTypeBool
+     %voidfn = OpTypeFunction %void
+       %main = OpFunction %void None %voidfn
+      %entry = OpLabel
+       %cond = OpUndef %bool
+               OpBranch %outer
+      %outer = OpLabel
+               OpLoopMerge %exit %inner None
+               OpBranchConditional %cond %return %inner
+     %return = OpLabel
+               OpReturn
+      %inner = OpLabel
+               OpLoopMerge %latch %inner None
+               OpBranch %inner
+      %latch = OpLabel
+               OpBranch %outer
+       %exit = OpLabel
+               OpUnreachable
+               OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<MergeReturnPass>(text, true);
+}
+
 TEST_F(MergeReturnPassTest, StructuredControlFlowWithUnreachableBlock) {
   const std::string before =
       R"(
