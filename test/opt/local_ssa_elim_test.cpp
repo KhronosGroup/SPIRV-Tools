@@ -1963,6 +1963,53 @@ TEST_F(LocalSSAElimTest, ChainedTrivialPhis) {
   SinglePassRunAndMatch<SSARewritePass>(text, false);
 }
 
+TEST_F(LocalSSAElimTest, SkipTrivialPhiBeforeFirstStore) {
+  const std::string text = R"(
+; CHECK: [[undef:%\w+]] = OpUndef %int
+; CHECK: [[phi:%\w+]] = OpPhi %int [[undef]] {{%\w+}} %int_1
+; CHECK-NEXT: OpLoopMerge
+; CHECK: OpCopyObject %int [[phi]]
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %bool = OpTypeBool
+        %int = OpTypeInt 32 1
+      %int_1 = OpConstant %int 1
+        %ptr = OpTypePointer Function %int
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+        %var = OpVariable %ptr Function
+               OpBranch %header
+     %header = OpLabel
+               OpLoopMerge %exit %continue None
+               OpBranch %body
+       %body = OpLabel
+       %cond = OpUndef %bool
+               OpSelectionMerge %merge None
+               OpBranchConditional %cond %other %merge
+      %other = OpLabel
+               OpBranch %merge
+      %merge = OpLabel
+               OpBranchConditional %cond %exit %continue
+   %continue = OpLabel
+               OpStore %var %int_1
+               OpBranch %header
+       %exit = OpLabel
+       %load = OpLoad %int %var
+       %copy = OpCopyObject %int %load
+               OpReturn
+               OpFunctionEnd
+  )";
+  auto input = AssembleModule(text);
+  ASSERT_NE(nullptr, input);
+  SinglePassRunAndMatch<SSARewritePass>(text, true);
+  // Only the OpUndef and the loop header's OpPhi need new IDs.
+  EXPECT_EQ(input->module()->id_bound() + 2, context()->module()->id_bound());
+}
+
 TEST_F(LocalSSAElimTest, Overflowtest1) {
   // Check that the copy object get the undef value implicitly assigned in the
   // entry block.

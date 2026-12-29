@@ -261,6 +261,15 @@ uint32_t SSARewriter::GetReachingDef(uint32_t var_id, BasicBlock* bb) {
   uint32_t val_id = GetValueAtBlock(var_id, bb);
   if (val_id != 0) return val_id;
 
+  // Skip trivial Phis in blocks sealed before the first store to |var_id|.
+  auto block = sealed_blocks_.find(bb);
+  if (block != sealed_blocks_.end() && block->second.origin != bb) {
+    auto store = first_store_.find(var_id);
+    if (store == first_store_.end() || block->second.index < store->second) {
+      return GetReachingDef(var_id, block->second.origin);
+    }
+  }
+
   // Otherwise, look up the value for |var_id| in |bb|'s predecessors.
   auto& predecessors = pass_->cfg()->preds(bb->id());
   if (predecessors.size() == 1) {
@@ -294,7 +303,19 @@ uint32_t SSARewriter::GetReachingDef(uint32_t var_id, BasicBlock* bb) {
 }
 
 void SSARewriter::SealBlock(BasicBlock* bb) {
-  auto result = sealed_blocks_.insert(bb);
+  // Only inherit an origin common to all predecessors.  An unsealed
+  // predecessor may carry a definition on a back edge.
+  BasicBlock* origin = nullptr;
+  for (uint32_t pred : pass_->cfg()->preds(bb->id())) {
+    auto it = sealed_blocks_.find(pass_->cfg()->block(pred));
+    if (it == sealed_blocks_.end() || (origin && origin != it->second.origin)) {
+      origin = bb;
+      break;
+    }
+    origin = it->second.origin;
+  }
+  auto result = sealed_blocks_.emplace(
+      bb, SealedBlock{sealed_blocks_.size(), origin ? origin : bb});
   (void)result;
   assert(result.second == true &&
          "Tried to seal the same basic block more than once.");
@@ -315,6 +336,7 @@ void SSARewriter::ProcessStore(Instruction* inst, BasicBlock* bb) {
     val_id = inst->GetSingleWordInOperand(kVariableInitIdInIdx);
   }
   if (pass_->IsTargetVar(var_id)) {
+    first_store_.try_emplace(var_id, sealed_blocks_.size());
     WriteVariable(var_id, bb, val_id);
     pass_->context()->get_debug_info_mgr()->AddDebugValueForVariable(
         inst, var_id, val_id, inst);
