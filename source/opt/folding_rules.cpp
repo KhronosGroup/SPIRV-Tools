@@ -4468,6 +4468,85 @@ FoldingRule VectorShuffleFeedingShuffle() {
   };
 }
 
+// If every component selected by an OpVectorShuffle is a scalar constituent of
+// an OpCompositeConstruct that feeds the shuffle, the shuffle is replaced by an
+// OpCompositeConstruct of those scalars:
+//
+//   %v = OpCompositeConstruct %v4float %a %b %c %d
+//   %s = OpVectorShuffle %v3float %v %v 0 1 2
+// =>
+//   %s = OpCompositeConstruct %v3float %a %b %c
+//
+// This can then fold further, e.g. by CompositeExtractFeedingConstruct when
+// %a %b %c are extracted from the same vector.
+FoldingRule CompositeConstructFeedingShuffle() {
+  return [](IRContext* context, Instruction* inst,
+            const std::vector<const analysis::Constant*>&) {
+    assert(inst->opcode() == spv::Op::OpVectorShuffle &&
+           "Wrong opcode.  Should be OpVectorShuffle.");
+
+    analysis::DefUseManager* def_use_mgr = context->get_def_use_mgr();
+    analysis::TypeManager* type_mgr = context->get_type_mgr();
+
+    Instruction* vectors[2] = {
+        def_use_mgr->GetDef(inst->GetSingleWordInOperand(0)),
+        def_use_mgr->GetDef(inst->GetSingleWordInOperand(1))};
+    const analysis::Vector* op0_type =
+        type_mgr->GetType(vectors[0]->type_id())->AsVector();
+    if (op0_type == nullptr) {
+      return false;
+    }
+    const uint32_t op0_length = op0_type->element_count();
+
+    const uint32_t undef_literal = 0xffffffff;
+    std::vector<Operand> new_operands;
+    for (uint32_t op = 2; op < inst->NumInOperands(); ++op) {
+      uint32_t component_index = inst->GetSingleWordInOperand(op);
+      if (component_index == undef_literal) {
+        return false;
+      }
+
+      Instruction* construct = vectors[0];
+      if (component_index >= op0_length) {
+        construct = vectors[1];
+        component_index -= op0_length;
+      }
+      if (construct->opcode() != spv::Op::OpCompositeConstruct) {
+        return false;
+      }
+
+      // Find the constituent that holds |component_index|. Only scalar
+      // constituents are used: a vector constituent would need a new
+      // OpCompositeExtract.
+      uint32_t scalar_id = 0;
+      uint32_t first_component = 0;
+      for (uint32_t i = 0; i < construct->NumInOperands(); ++i) {
+        const uint32_t element_id = construct->GetSingleWordInOperand(i);
+        const analysis::Type* element_type =
+            type_mgr->GetType(def_use_mgr->GetDef(element_id)->type_id());
+        const analysis::Vector* element_vector = element_type->AsVector();
+        const uint32_t element_size =
+            element_vector ? element_vector->element_count() : 1;
+        if (component_index < first_component + element_size) {
+          if (element_vector == nullptr) {
+            scalar_id = element_id;
+          }
+          break;
+        }
+        first_component += element_size;
+      }
+      if (scalar_id == 0) {
+        return false;
+      }
+      new_operands.push_back({SPV_OPERAND_TYPE_ID, {scalar_id}});
+    }
+
+    inst->SetOpcode(spv::Op::OpCompositeConstruct);
+    inst->SetInOperands(std::move(new_operands));
+    return true;
+  };
+}
+
 // Removes duplicate ids from the interface list of an OpEntryPoint
 // instruction.
 FoldingRule RemoveRedundantOperands() {
@@ -4701,6 +4780,8 @@ void FoldingRules::AddFoldingRules() {
   rules_[spv::Op::OpStore].push_back(StoringUndef());
 
   rules_[spv::Op::OpVectorShuffle].push_back(VectorShuffleFeedingShuffle());
+  rules_[spv::Op::OpVectorShuffle].push_back(
+      CompositeConstructFeedingShuffle());
 
   rules_[spv::Op::OpImageSampleImplicitLod].push_back(UpdateImageOperands());
   rules_[spv::Op::OpImageSampleExplicitLod].push_back(UpdateImageOperands());

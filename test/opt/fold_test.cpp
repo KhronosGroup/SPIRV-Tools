@@ -15914,7 +15914,113 @@ INSTANTIATE_TEST_SUITE_P(VectorShuffleMatchingTest, MatchingInstructionFoldingTe
             "%3 = OpVectorShuffle %v2int %2 %v2int_2_3 1 2 \n" +
             "OpReturn\n" +
             "OpFunctionEnd",
-        3, true)
+        3, true),
+    // Test case 1: Shuffle of an OpCompositeConstruct of scalars becomes an
+    // OpCompositeConstruct of the selected scalars.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "; CHECK: [[float:%\\w+]] = OpTypeFloat 32\n" +
+            "; CHECK: [[v2float:%\\w+]] = OpTypeVector [[float]] 2\n" +
+            "; CHECK: [[c:%\\w+]] = OpLoad [[float]]\n" +
+            "; CHECK: [[a:%\\w+]] = OpLoad [[float]]\n" +
+            "; CHECK: %5 = OpCompositeConstruct [[v2float]] [[c]] [[a]]\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%b = OpVariable %_ptr_float Function\n" +
+            "%c = OpVariable %_ptr_float Function\n" +
+            "%lc = OpLoad %float %c\n" +
+            "%la = OpLoad %float %a\n" +
+            "%lb = OpLoad %float %b\n" +
+            "%4 = OpCompositeConstruct %v4float %la %lb %lc %lb\n" +
+            "%5 = OpVectorShuffle %v2float %4 %4 2 0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, true),
+    // Test case 2: Taking the leading components of a vector rebuilt from its
+    // own components plus a new one folds to the original vector.
+    //   vec4(v.x, v.y, w, w).xy => v
+    InstructionFoldingCase<bool>(
+        Header() +
+            "; CHECK: [[float:%\\w+]] = OpTypeFloat 32\n" +
+            "; CHECK: [[v2float:%\\w+]] = OpTypeVector [[float]] 2\n" +
+            "; CHECK: [[v:%\\w+]] = OpLoad [[v2float]]\n" +
+            "; CHECK: %5 = OpCopyObject [[v2float]] [[v]]\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%v = OpVariable %_ptr_v2float Function\n" +
+            "%w = OpVariable %_ptr_float Function\n" +
+            "%lv = OpLoad %v2float %v\n" +
+            "%lw = OpLoad %float %w\n" +
+            "%x = OpCompositeExtract %float %lv 0\n" +
+            "%y = OpCompositeExtract %float %lv 1\n" +
+            "%4 = OpCompositeConstruct %v4float %x %y %lw %lw\n" +
+            "%5 = OpVectorShuffle %v2float %4 %4 0 1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, true),
+    // Test case 3: Components selected from two different constructs.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "; CHECK: [[float:%\\w+]] = OpTypeFloat 32\n" +
+            "; CHECK: [[v2float:%\\w+]] = OpTypeVector [[float]] 2\n" +
+            "; CHECK: [[a:%\\w+]] = OpLoad [[float]]\n" +
+            "; CHECK: [[b:%\\w+]] = OpLoad [[float]]\n" +
+            "; CHECK: %5 = OpCompositeConstruct [[v2float]] [[b]] [[a]]\n" +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%b = OpVariable %_ptr_float Function\n" +
+            "%la = OpLoad %float %a\n" +
+            "%lb = OpLoad %float %b\n" +
+            "%3 = OpCompositeConstruct %v4float %la %la %la %la\n" +
+            "%4 = OpCompositeConstruct %v4float %lb %lb %lb %lb\n" +
+            "%5 = OpVectorShuffle %v2float %3 %4 7 1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, true),
+    // Test case 4: Do not fold when a component is the undefined literal.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%la = OpLoad %float %a\n" +
+            "%4 = OpCompositeConstruct %v4float %la %la %la %la\n" +
+            "%5 = OpVectorShuffle %v2float %4 %4 0 0xFFFFFFFF\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, false),
+    // Test case 5: Do not fold when a selected component comes from a vector
+    // constituent of the construct.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%v = OpVariable %_ptr_v2float Function\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%lv = OpLoad %v2float %v\n" +
+            "%la = OpLoad %float %a\n" +
+            "%4 = OpCompositeConstruct %v4float %lv %la %la\n" +
+            "%5 = OpVectorShuffle %v2float %4 %4 2 1\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, false),
+    // Test case 6: Do not fold when a selected component does not come from an
+    // OpCompositeConstruct.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%v = OpVariable %_ptr_v4float Function\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%lv = OpLoad %v4float %v\n" +
+            "%la = OpLoad %float %a\n" +
+            "%4 = OpCompositeConstruct %v4float %la %la %la %la\n" +
+            "%5 = OpVectorShuffle %v2float %4 %lv 0 4\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
+        5, false)
  ));
 
 // Issue #5658: The Adreno compiler does not handle 16-bit FMA instructions well.
