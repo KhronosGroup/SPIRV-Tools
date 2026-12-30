@@ -170,12 +170,22 @@ void EliminateDeadMembersPass::MarkPointeeTypeAsFullUsed(uint32_t ptr_type_id) {
 
 void EliminateDeadMembersPass::MarkMembersAsLiveForCopyMemory(
     const Instruction* inst) {
-  uint32_t target_id = inst->GetSingleWordInOperand(0);
-  Instruction* target_inst = get_def_use_mgr()->GetDef(target_id);
-  uint32_t pointer_type_id = target_inst->type_id();
-  Instruction* pointer_type_inst = get_def_use_mgr()->GetDef(pointer_type_id);
-  uint32_t type_id = pointer_type_inst->GetSingleWordInOperand(1);
-  MarkTypeAsFullyUsed(type_id);
+  // An OpTypeUntypedPointerKHR has no pointee type operand to read.  The copied
+  // type is named by whichever operand is a typed pointer: OpCopyMemory
+  // requires at least one of them to be typed and gives both the same pointee
+  // type.  Two untyped operands are only possible for OpCopyMemorySized, which
+  // copies a byte count rather than a type.
+  for (uint32_t i = 0; i < 2; ++i) {
+    uint32_t operand_id = inst->GetSingleWordInOperand(i);
+    Instruction* operand_inst = get_def_use_mgr()->GetDef(operand_id);
+    Instruction* pointer_type_inst =
+        get_def_use_mgr()->GetDef(operand_inst->type_id());
+    if (pointer_type_inst->opcode() != spv::Op::OpTypePointer) {
+      continue;
+    }
+    MarkTypeAsFullyUsed(pointer_type_inst->GetSingleWordInOperand(1));
+    return;
+  }
 }
 
 void EliminateDeadMembersPass::MarkMembersAsLiveForExtract(
