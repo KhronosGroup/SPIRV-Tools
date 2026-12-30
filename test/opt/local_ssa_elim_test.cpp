@@ -5460,6 +5460,65 @@ float4 main([[vk::location(0)]] float2 inUV : TEXCOORD0) : SV_TARGET
   SinglePassRunAndMatch<SSARewritePass>(text, true);
 }
 
+// The second inner loop's phi is a copy of the first inner loop's phi.
+// When both are eliminated, the load in the second loop must reach the
+// outer loop's phi even though the first inner loop contains no loads.
+TEST_F(LocalSSAElimTest, LoadThroughTrivialPhiChain) {
+  const std::string text = R"(
+; CHECK: [[out:%\w+]] = OpVariable {{%\w+}} Output
+; CHECK: [[outer:%\w+]] = OpPhi %uint %uint_7
+; CHECK-NOT: OpLoad
+; CHECK: OpStore [[out]] [[outer]]
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %out
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %out Location 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%bool = OpTypeBool
+%cond = OpUndef %bool
+%uint = OpTypeInt 32 0
+%seven = OpConstant %uint 7
+%ptr = OpTypePointer Function %uint
+%dest = OpTypePointer Output %uint
+%out = OpVariable %dest Output
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%x = OpVariable %ptr Function
+OpStore %x %seven
+OpBranch %outer
+%outer = OpLabel
+OpLoopMerge %end %next None
+OpBranch %first
+%first = OpLabel
+OpLoopMerge %after %next1 None
+OpBranchConditional %cond %next1 %after
+%next1 = OpLabel
+OpBranch %first
+%after = OpLabel
+OpBranchConditional %cond %second %end
+%second = OpLabel
+OpLoopMerge %done %next2 None
+OpBranchConditional %cond %next2 %done
+%next2 = OpLabel
+%v = OpLoad %uint %x
+OpStore %out %v
+OpBranch %second
+%done = OpLabel
+OpBranchConditional %cond %end %next
+%next = OpLabel
+OpBranch %outer
+%end = OpLabel
+%w = OpLoad %uint %x
+OpStore %out %w
+OpReturn
+OpFunctionEnd
+)";
+
+  SinglePassRunAndMatch<SSARewritePass>(text, true);
+}
+
 TEST_F(LocalSSAElimTest, StoreWithLoadedPtr) {
   const std::string text =
       R"(OpCapability Shader

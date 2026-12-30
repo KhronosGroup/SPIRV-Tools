@@ -104,7 +104,6 @@ void SSARewriter::ReplacePhiUsersWith(const PhiCandidate& phi_to_remove,
                                       uint32_t repl_id) {
   for (uint32_t user_id : phi_to_remove.users()) {
     PhiCandidate* user_phi = GetPhiCandidate(user_id);
-    BasicBlock* bb = pass_->context()->get_instr_block(user_id);
     if (user_phi) {
       // If the user is a Phi candidate, replace all arguments that refer to
       // |phi_to_remove.result_id()| with |repl_id|.
@@ -113,18 +112,11 @@ void SSARewriter::ReplacePhiUsersWith(const PhiCandidate& phi_to_remove,
           arg = repl_id;
         }
       }
-    } else if (bb->id() == user_id) {
-      // The phi candidate is the definition of the variable at basic block
-      // |bb|.  We must change this to the replacement.
-      WriteVariable(phi_to_remove.var_id(), bb, repl_id);
     } else {
-      // For regular loads, traverse the |load_replacement_| table looking for
-      // instances of |phi_to_remove|.
-      for (auto& it : load_replacement_) {
-        if (it.second == phi_to_remove.result_id()) {
-          it.second = repl_id;
-        }
-      }
+      // This block uses the candidate as the definition of its variable.
+      BasicBlock* bb = pass_->context()->get_instr_block(user_id);
+      assert(bb && bb->id() == user_id);
+      WriteVariable(phi_to_remove.var_id(), bb, repl_id);
     }
   }
 }
@@ -405,10 +397,6 @@ bool SSARewriter::ProcessLoad(Instruction* inst, BasicBlock* bb) {
   uint32_t load_id = inst->result_id();
   assert(load_replacement_.count(load_id) == 0);
   load_replacement_[load_id] = val_id;
-  PhiCandidate* defining_phi = GetPhiCandidate(val_id);
-  if (defining_phi) {
-    defining_phi->AddUser(load_id);
-  }
 
 #if SSA_REWRITE_DEBUGGING_LEVEL > 1
   std::cerr << "\tFound load: "
@@ -468,12 +456,18 @@ bool SSARewriter::GenerateSSAReplacements(BasicBlock* bb) {
 
 uint32_t SSARewriter::GetReplacement(std::pair<uint32_t, uint32_t> repl) {
   uint32_t val_id = repl.second;
-  auto it = load_replacement_.find(val_id);
-  while (it != load_replacement_.end()) {
-    val_id = it->second;
-    it = load_replacement_.find(val_id);
+  // A load can reach a phi that becomes a copy of another trivial phi.
+  // Follow both kinds of replacements after all candidates are finalized.
+  for (;;) {
+    auto it = load_replacement_.find(val_id);
+    if (it != load_replacement_.end()) {
+      val_id = it->second;
+      continue;
+    }
+    const PhiCandidate* phi = GetPhiCandidate(val_id);
+    if (!phi || !phi->copy_of()) return val_id;
+    val_id = phi->copy_of();
   }
-  return val_id;
 }
 
 uint32_t SSARewriter::GetPhiArgument(const PhiCandidate* phi_candidate,

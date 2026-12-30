@@ -114,9 +114,9 @@ class SSARewriter {
     // %0.
     bool is_complete_;
 
-    // List of all users for this Phi instruction. Each element is the result ID
-    // of the load instruction replaced by this Phi, or the result ID of a Phi
-    // candidate that has this Phi in its list of operands.
+    // IDs of blocks using this candidate as a reaching definition and of
+    // other candidates using it as an operand. Loads are resolved separately
+    // by GetReplacement after all candidates have been finalized.
     std::vector<uint32_t> users_;
   };
 
@@ -167,7 +167,7 @@ class SSARewriter {
   // So, when looking for the replacement for %36, we should not use
   // %34. Rather, we should use %42.  To do this, the chain of
   // replacements must be followed until we reach an element that has
-  // no replacement.
+  // no replacement. This includes copies introduced by trivial Phis.
   uint32_t GetReplacement(std::pair<uint32_t, uint32_t> repl);
 
   // Returns the argument at index |ix| from |phi_candidate|. If argument |ix|
