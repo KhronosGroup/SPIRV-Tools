@@ -769,7 +769,7 @@ OpFunctionEnd
 %18 = OpLoad %float %bc
 %19 = OpLoad %float %bc2
 %20 = OpCompositeConstruct %v4float %18 %19 %float_0 %float_1
-%21 = OpVectorShuffle %v4float %20 %20 2 3 0 1
+%21 = OpCompositeConstruct %v4float %float_0 %float_1 %18 %19
 OpStore %OutColor %24
 OpReturn
 OpFunctionEnd
@@ -882,7 +882,7 @@ OpFunctionEnd
 %18 = OpLoad %float %bc
 %19 = OpLoad %float %bc2
 %20 = OpCompositeConstruct %v4float %18 %19 %float_0 %float_1
-%21 = OpVectorShuffle %v4float %20 %20 2 7 0 1
+%21 = OpCompositeConstruct %v4float %float_0 %float_1 %18 %19
 OpStore %OutColor %24
 OpReturn
 OpFunctionEnd
