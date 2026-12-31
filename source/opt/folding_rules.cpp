@@ -4469,8 +4469,8 @@ FoldingRule VectorShuffleFeedingShuffle() {
 }
 
 // If every component selected by an OpVectorShuffle is a scalar constituent of
-// an OpCompositeConstruct that feeds the shuffle, the shuffle is replaced by an
-// OpCompositeConstruct of those scalars:
+// an OpCompositeConstruct whose only user is the shuffle, the shuffle is
+// replaced by an OpCompositeConstruct of those scalars:
 //
 //   %v = OpCompositeConstruct %v4float %a %b %c %d
 //   %s = OpVectorShuffle %v3float %v %v 0 1 2
@@ -4512,6 +4512,12 @@ FoldingRule CompositeConstructFeedingShuffle() {
         component_index -= op0_length;
       }
       if (construct->opcode() != spv::Op::OpCompositeConstruct) {
+        return false;
+      }
+      // Only fold when the shuffle is the only user of the construct, so the
+      // construct becomes dead. Otherwise the construct stays live and the
+      // scalars it is built from get longer live ranges.
+      if (def_use_mgr->NumUsers(construct) != 1) {
         return false;
       }
 

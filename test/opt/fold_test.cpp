@@ -16020,6 +16020,23 @@ INSTANTIATE_TEST_SUITE_P(VectorShuffleMatchingTest, MatchingInstructionFoldingTe
             "%5 = OpVectorShuffle %v2float %4 %lv 0 4\n" +
             "OpReturn\n" +
             "OpFunctionEnd",
+        5, false),
+    // Test case 7: Do not fold when the OpCompositeConstruct has other users:
+    // it stays live, so folding would only extend the scalars' live ranges.
+    InstructionFoldingCase<bool>(
+        Header() +
+            "%main = OpFunction %void None %void_func\n" +
+            "%main_lab = OpLabel\n" +
+            "%v = OpVariable %_ptr_v4float Function\n" +
+            "%a = OpVariable %_ptr_float Function\n" +
+            "%b = OpVariable %_ptr_float Function\n" +
+            "%la = OpLoad %float %a\n" +
+            "%lb = OpLoad %float %b\n" +
+            "%4 = OpCompositeConstruct %v4float %la %lb %la %lb\n" +
+            "OpStore %v %4\n" +
+            "%5 = OpVectorShuffle %v2float %4 %4 1 0\n" +
+            "OpReturn\n" +
+            "OpFunctionEnd",
         5, false)
  ));
 
