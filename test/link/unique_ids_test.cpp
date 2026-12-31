@@ -139,5 +139,124 @@ TEST_F(UniqueIds, UniquelyMerged) {
   EXPECT_THAT(GetErrorMessage(), std::string());
 }
 
+TEST_F(UniqueIds, OpLineFileOfSecondModule) {
+  const std::string body1 = R"(
+OpCapability Shader
+OpCapability Linkage
+OpMemoryModel Logical GLSL450
+%1 = OpString "a.glsl"
+OpDecorate %2 LinkageAttributes "a" Export
+%3 = OpTypeVoid
+%4 = OpTypeFunction %3
+%2 = OpFunction %3 None %4
+%5 = OpLabel
+OpLine %1 5 1
+OpReturn
+OpFunctionEnd
+)";
+  const std::string body2 = R"(
+OpCapability Shader
+OpCapability Linkage
+OpMemoryModel Logical GLSL450
+%1 = OpString "b.glsl"
+OpDecorate %2 LinkageAttributes "b" Export
+%3 = OpTypeVoid
+%4 = OpTypeFunction %3
+%2 = OpFunction %3 None %4
+%5 = OpLabel
+OpLine %1 9 3
+OpReturn
+OpFunctionEnd
+)";
+
+  const std::string expected = R"(
+; CHECK: [[file_a:%\w+]] = OpString "a.glsl"
+; CHECK: [[file_b:%\w+]] = OpString "b.glsl"
+; CHECK: OpLine [[file_a]] 5 1
+; CHECK: OpLine [[file_b]] 9 3
+)";
+
+  LinkerOptions options;
+  options.SetCreateLibrary(true);
+  spvtest::Binary linked_binary;
+  ASSERT_EQ(SPV_SUCCESS,
+            AssembleAndLink({body1, body2}, &linked_binary, options))
+      << GetErrorMessage();
+  EXPECT_TRUE(Validate(linked_binary)) << GetErrorMessage();
+  Match(expected, linked_binary);
+}
+
+TEST_F(UniqueIds, ShaderDebugInfoOfSecondModule) {
+  const std::string body1 = R"(
+OpCapability Shader
+OpCapability Linkage
+OpMemoryModel Logical GLSL450
+OpDecorate %1 LinkageAttributes "a" Export
+%2 = OpTypeVoid
+%3 = OpTypeFunction %2
+%1 = OpFunction %2 None %3
+%4 = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+  const std::string body2 = R"(
+OpCapability Shader
+OpCapability Linkage
+OpExtension "SPV_KHR_non_semantic_info"
+%ext = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+OpMemoryModel Logical GLSL450
+%file = OpString "b.glsl"
+%name = OpString "b"
+OpDecorate %b LinkageAttributes "b" Export
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%fn = OpTypeFunction %void
+%uint_0 = OpConstant %uint 0
+%uint_1 = OpConstant %uint 1
+%uint_2 = OpConstant %uint 2
+%uint_4 = OpConstant %uint 4
+%uint_7 = OpConstant %uint 7
+%uint_100 = OpConstant %uint 100
+%src = OpExtInst %void %ext DebugSource %file
+%unit = OpExtInst %void %ext DebugCompilationUnit %uint_100 %uint_4 %src %uint_2
+%type = OpExtInst %void %ext DebugTypeFunction %uint_0 %void
+%func = OpExtInst %void %ext DebugFunction %name %type %src %uint_7 %uint_1 %unit %name %uint_0 %uint_7
+%block = OpExtInst %void %ext DebugLexicalBlock %src %uint_7 %uint_1 %func
+%inlined = OpExtInst %void %ext DebugInlinedAt %uint_4 %func
+%b = OpFunction %void None %fn
+%label = OpLabel
+%def = OpExtInst %void %ext DebugFunctionDefinition %func %b
+%scope = OpExtInst %void %ext DebugScope %block %inlined
+%line = OpExtInst %void %ext DebugLine %src %uint_7 %uint_7 %uint_1 %uint_2
+%sum = OpIAdd %uint %uint_1 %uint_2
+OpReturn
+OpFunctionEnd
+)";
+
+  const std::string expected = R"(
+; CHECK: [[ext:%\w+]] = OpExtInstImport "NonSemantic.Shader.DebugInfo.100"
+; CHECK: [[void:%\w+]] = OpTypeVoid
+; CHECK: [[uint:%\w+]] = OpTypeInt 32 0
+; CHECK: [[uint_1:%\w+]] = OpConstant [[uint]] 1
+; CHECK: [[uint_2:%\w+]] = OpConstant [[uint]] 2
+; CHECK: [[uint_7:%\w+]] = OpConstant [[uint]] 7
+; CHECK: [[src:%\w+]] = OpExtInst [[void]] [[ext]] DebugSource
+; CHECK: [[block:%\w+]] = OpExtInst [[void]] [[ext]] DebugLexicalBlock
+; CHECK: [[inlined:%\w+]] = OpExtInst [[void]] [[ext]] DebugInlinedAt
+; CHECK: OpExtInst [[void]] [[ext]] DebugScope [[block]] [[inlined]]
+; CHECK: OpExtInst [[void]] [[ext]] DebugLine [[src]] [[uint_7]] [[uint_7]] [[uint_1]] [[uint_2]]
+; CHECK-NEXT: OpIAdd [[uint]] [[uint_1]] [[uint_2]]
+)";
+
+  LinkerOptions options;
+  options.SetCreateLibrary(true);
+  spvtest::Binary linked_binary;
+  ASSERT_EQ(SPV_SUCCESS,
+            AssembleAndLink({body1, body2}, &linked_binary, options))
+      << GetErrorMessage();
+  EXPECT_TRUE(Validate(linked_binary)) << GetErrorMessage();
+  Match(expected, linked_binary);
+}
+
 }  // namespace
 }  // namespace spvtools

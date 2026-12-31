@@ -193,9 +193,19 @@ spv_result_t ShiftIdsInModules(const MessageConsumer& consumer,
   for (auto module_iter = modules->begin() + 1; module_iter != modules->end();
        ++module_iter) {
     Module* module = *module_iter;
-    module->ForEachInst([&id_offset](Instruction* insn) {
-      insn->ForEachId([&id_offset](uint32_t* id) { *id += id_offset; });
-    });
+    module->ForEachInst(
+        [&id_offset](Instruction* insn) {
+          insn->ForEachId([&id_offset](uint32_t* id) { *id += id_offset; });
+
+          // The ids of a DebugScope are not operands of the instruction.
+          const uint32_t scope_id = insn->GetDebugScope().GetLexicalScope();
+          if (scope_id != kNoDebugScope)
+            insn->UpdateLexicalScope(scope_id + id_offset);
+          const uint32_t inlined_at_id = insn->GetDebugInlinedAt();
+          if (inlined_at_id != kNoInlinedAt)
+            insn->UpdateDebugInlinedAt(inlined_at_id + id_offset);
+        },
+        /* run_on_debug_line_insts = */ true);
     id_offset += module->IdBound() - 1u;
 
     // Invalidate the DefUseManager
