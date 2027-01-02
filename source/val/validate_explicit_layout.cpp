@@ -509,6 +509,24 @@ struct Impl {
     return (value + align - 1) & ~(align - 1);
   }
 
+  // Sizes saturate because a 64-bit array length or nested arrays can exceed
+  // 64 bits, and a wrapped size could pass the overlap and stride checks.
+  uint64_t SaturatingAdd(uint64_t a, uint64_t b) {
+    const uint64_t max = std::numeric_limits<uint64_t>::max();
+    return a > max - b ? max : a + b;
+  }
+
+  uint64_t SaturatingMul(uint64_t a, uint64_t b) {
+    const uint64_t max = std::numeric_limits<uint64_t>::max();
+    return (b != 0 && a > max / b) ? max : a * b;
+  }
+
+  // Rounds up a size or end offset to next multiple of align.
+  uint64_t AlignSizeTo(uint64_t value, uint32_t align) {
+    const uint64_t mask = uint64_t{align} - 1;
+    return SaturatingAdd(value, mask) & ~mask;
+  }
+
   // A member is defined to improperly straddle if either of the following are
   // true:
   // - It is a vector with total size less than or equal to 16 bytes, and has
@@ -516,7 +534,7 @@ struct Impl {
   // where floor(F / 16) != floor(L / 16).
   // - It is a vector with total size greater than 16 bytes and has its Offset
   // decorations placing its first byte at a non-integer multiple of 16.
-  bool HasImproperStraddle(uint32_t offset, uint32_t size) {
+  bool HasImproperStraddle(uint32_t offset, uint64_t size) {
     const auto F = offset;
     const auto L = offset + size - 1;
     if (size <= 16) {
@@ -644,7 +662,7 @@ struct Impl {
   }
 
   // Returns the size of the given type.
-  uint32_t GetSize(uint32_t type_id,
+  uint64_t GetSize(uint32_t type_id,
                    const MatrixConstraints& matrix_constraints) {
     const auto* type_inst = vstate.FindDef(type_id);
     switch (type_inst->opcode()) {
@@ -678,7 +696,7 @@ struct Impl {
       case spv::Op::OpTypeArray: {
         const auto count_id = type_inst->GetOperandAs<uint32_t>(2u);
         uint64_t count = 0;
-        if (!vstate.EvalConstantValUint64(count_id, &count)) {
+        if (!vstate.EvalConstantValUint64(count_id, &count) || count == 0) {
           return 0;
         }
         const auto [has_stride, stride] = GetArrayStride(type_id);
@@ -688,7 +706,7 @@ struct Impl {
         if (stride == std::numeric_limits<uint32_t>::max()) {
           return ele_size;
         }
-        return (static_cast<uint32_t>(count) - 1) * stride + ele_size;
+        return SaturatingAdd(SaturatingMul(count - 1, stride), ele_size);
       }
       case spv::Op::OpTypeRuntimeArray:
         return 0;
@@ -698,7 +716,7 @@ struct Impl {
             vstate.FindDef(type_inst->GetOperandAs<uint32_t>(1u));
         const auto ele_id = col_inst->GetOperandAs<uint32_t>(1u);
         const auto num_rows = col_inst->GetOperandAs<uint32_t>(2u);
-        const uint32_t major =
+        const uint64_t major =
             matrix_constraints.col_major ? num_cols : num_rows;
         const uint32_t minor =
             matrix_constraints.col_major ? num_rows : num_cols;
@@ -712,9 +730,10 @@ struct Impl {
         if (last.offset == std::numeric_limits<uint32_t>::max()) {
           return 0;
         }
-        return last.offset +
-               GetSize(type_inst->GetOperandAs<uint32_t>(last.index + 1),
-                       last.matrix_constraints);
+        return SaturatingAdd(
+            last.offset,
+            GetSize(type_inst->GetOperandAs<uint32_t>(last.index + 1),
+                    last.matrix_constraints));
       }
       case spv::Op::OpTypePointer:
       case spv::Op::OpTypeUntypedPointerKHR:
@@ -862,7 +881,7 @@ struct Impl {
       }
     }
 
-    uint32_t next_offset = 0;
+    uint64_t next_offset = 0;
     uint32_t ordered_index = 0;
     for (const auto& member : member_info) {
       auto member_idx = member.index;
@@ -913,7 +932,7 @@ struct Impl {
       if (mode != LayoutMode::kScalar && vstate.IsRelaxedBlockLayout()) {
         if (member_inst->opcode() == spv::Op::OpTypeVector ||
             member_inst->opcode() == spv::Op::OpTypeVectorIdEXT) {
-          uint32_t size = GetSize(member_id, {});
+          uint64_t size = GetSize(member_id, {});
           if (HasImproperStraddle(incoming_offset + offset, size)) {
             return vstate.diag(SPV_ERROR_INVALID_ID, type_inst)
                    << "Structure member " << member_idx
@@ -928,12 +947,12 @@ struct Impl {
         return error;
       }
 
-      uint32_t size = GetSize(member_id, mat_constraints);
-      next_offset = size + offset;
+      uint64_t size = GetSize(member_id, mat_constraints);
+      next_offset = SaturatingAdd(size, offset);
       if (mode != LayoutMode::kScalar &&
           (member_inst->opcode() == spv::Op::OpTypeArray ||
            member_inst->opcode() == spv::Op::OpTypeStruct)) {
-        next_offset = AlignTo(next_offset, align);
+        next_offset = AlignSizeTo(next_offset, align);
       }
     }
 
@@ -959,7 +978,7 @@ struct Impl {
              << CommonError(inst, storage_class, mode);
     }
     uint32_t ele_id = type_inst->GetOperandAs<uint32_t>(1u);
-    uint32_t ele_size = GetSize(ele_id, matrix_constraints);
+    uint64_t ele_size = GetSize(ele_id, matrix_constraints);
     uint32_t align = GetAlign(type_id, mode, matrix_constraints);
     if (stride == 0) {
       return vstate.diag(SPV_ERROR_INVALID_ID, type_inst)
@@ -984,15 +1003,15 @@ struct Impl {
              << CommonError(inst, storage_class, mode);
     }
 
-    uint32_t num_elements = 0;
+    uint64_t num_elements = 0;
     if (type_inst->opcode() == spv::Op::OpTypeArray) {
       uint64_t count = 0;
       if (vstate.EvalConstantValUint64(type_inst->GetOperandAs<uint32_t>(2u),
                                        &count)) {
-        num_elements = static_cast<uint32_t>(count);
+        num_elements = count;
       }
     }
-    num_elements = std::max(1u, num_elements);
+    num_elements = std::max(uint64_t{1}, num_elements);
     std::vector<bool> seen(16, false);
     for (uint32_t i = 0; i < num_elements; ++i) {
       uint32_t next_offset = i * stride + incoming_offset;
@@ -1034,7 +1053,7 @@ struct Impl {
              << CommonError(inst, storage_class, mode) << "\n";
     }
     const auto ele_id = type_inst->GetOperandAs<uint32_t>(1u);
-    uint32_t size = 0;
+    uint64_t size = 0;
     if (matrix_constraints.col_major) {
       size = GetSize(ele_id, {});
     } else {

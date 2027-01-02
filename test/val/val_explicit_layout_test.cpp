@@ -2698,6 +2698,196 @@ OpFunctionEnd
   EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_1));
 }
 
+// Returns a module with a storage buffer variable of block type %struct, which
+// |types| must define.
+std::string LargeLayoutModule(const std::string& decorations,
+                              const std::string& types) {
+  return R"(
+OpCapability Shader
+OpCapability Int64
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %var DescriptorSet 0
+OpDecorate %var Binding 0
+OpDecorate %struct Block
+)" + decorations +
+         R"(
+%void = OpTypeVoid
+%uint = OpTypeInt 32 0
+%ulong = OpTypeInt 64 0
+%uvec4 = OpTypeVector %uint 4
+)" + types +
+         R"(
+%ptr_struct = OpTypePointer StorageBuffer %struct
+%var = OpVariable %ptr_struct StorageBuffer
+%void_fn = OpTypeFunction %void
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+}
+
+// Returns a module with the block struct { uvec4 a[length]; uint b; }.
+std::string LargeArrayModule(const std::string& length_type,
+                             const std::string& length,
+                             const std::string& array_offset,
+                             const std::string& uint_offset) {
+  return LargeLayoutModule(
+      "OpDecorate %array ArrayStride 16\n"
+      "OpMemberDecorate %struct 0 Offset " +
+          array_offset + "\nOpMemberDecorate %struct 1 Offset " + uint_offset,
+      "%length = OpConstant " + length_type + " " + length +
+          "\n%array = OpTypeArray %uvec4 %length\n"
+          "%struct = OpTypeStruct %array %uint");
+}
+
+TEST_F(ValidateExplicitLayout, LargeArrayBelow4GiBOverlapBad) {
+  const std::string spirv = LargeArrayModule("%uint", "268435455", "0", "16");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 16 overlaps previous "
+                        "member ending at offset 4294967279"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArray4GiBOverlapBad) {
+  const std::string spirv = LargeArrayModule("%uint", "268435456", "0", "16");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 16 overlaps previous "
+                        "member ending at offset 4294967295"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArrayAbove4GiBOverlapBad) {
+  const std::string spirv = LargeArrayModule("%uint", "268435457", "0", "16");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 16 overlaps previous "
+                        "member ending at offset 4294967311"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArray64BitLengthOverlapBad) {
+  const std::string spirv = LargeArrayModule("%ulong", "4294967297", "0", "16");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 16 overlaps previous "
+                        "member ending at offset 68719476751"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArraySizeAbove64BitsOverlapBad) {
+  const std::string spirv =
+      LargeArrayModule("%ulong", "1152921504606846977", "0", "16");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr("Structure member 1 at offset 16 overlaps previous member"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArrayLastMemberGood) {
+  const std::string spirv = LargeArrayModule("%uint", "268435456", "16", "0");
+
+  CompileSuccessfully(spirv, SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArrayNestedStrideTooSmall) {
+  const std::string decorations = R"(
+OpDecorate %inner ArrayStride 16
+OpDecorate %outer ArrayStride 16
+OpMemberDecorate %struct 0 Offset 0
+)";
+  const std::string types = R"(
+%uint_2 = OpConstant %uint 2
+%length = OpConstant %uint 268435456
+%inner = OpTypeArray %uvec4 %length
+%outer = OpTypeArray %inner %uint_2
+%struct = OpTypeStruct %outer
+)";
+
+  CompileSuccessfully(LargeLayoutModule(decorations, types),
+                      SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr(
+          "Array stride 16 is smaller than element type size 4294967296"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeArray64BitLengthStraddleBad) {
+  // Only the second element has an improper straddle.
+  const std::string decorations = R"(
+OpDecorate %array ArrayStride 24
+OpMemberDecorate %inner 0 Offset 0
+OpMemberDecorate %inner 1 Offset 4
+OpMemberDecorate %struct 0 Offset 0
+)";
+  const std::string types = R"(
+%uvec2 = OpTypeVector %uint 2
+%length = OpConstant %ulong 4294967296
+%inner = OpTypeStruct %uint %uvec2
+%array = OpTypeArray %inner %length
+%struct = OpTypeStruct %array
+)";
+
+  CompileSuccessfully(LargeLayoutModule(decorations, types),
+                      SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Vector has improper straddle due to offset 28"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeStructOverlapBad) {
+  const std::string decorations = R"(
+OpMemberDecorate %inner 0 Offset 4294967280
+OpMemberDecorate %struct 0 Offset 0
+OpMemberDecorate %struct 1 Offset 16
+)";
+  const std::string types = R"(
+%inner = OpTypeStruct %uvec4
+%struct = OpTypeStruct %inner %uint
+)";
+
+  CompileSuccessfully(LargeLayoutModule(decorations, types),
+                      SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 16 overlaps previous "
+                        "member ending at offset 4294967295"));
+}
+
+TEST_F(ValidateExplicitLayout, LargeMatrixOverlapBad) {
+  const std::string decorations = R"(
+OpMemberDecorate %struct 0 Offset 0
+OpMemberDecorate %struct 0 ColMajor
+OpMemberDecorate %struct 0 MatrixStride 1431655776
+OpMemberDecorate %struct 1 Offset 48
+)";
+  const std::string types = R"(
+%float = OpTypeFloat 32
+%vec4 = OpTypeVector %float 4
+%mat4 = OpTypeMatrix %vec4 4
+%struct = OpTypeStruct %mat4 %uint
+)";
+
+  CompileSuccessfully(LargeLayoutModule(decorations, types),
+                      SPV_ENV_VULKAN_1_1);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_1));
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("Structure member 1 at offset 48 overlaps previous "
+                        "member ending at offset 4294967343"));
+}
+
 TEST_F(ValidateExplicitLayout, VulkanArrayStrideZero) {
   const std::string spirv = R"(
 OpCapability Shader
